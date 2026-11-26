@@ -408,6 +408,15 @@ For iterations generated in order to provide different regression end years (e.g
     2. When `headline` datasets are not available, this pulls from the **`timeseries`** dataframes at the index `current_year`
 3. The result is a timeseries where each year's attribution is based only on data available up to that year, which provides an estimate of what the GWI would have been if calculated in real-time each year, though note that the datasets and climate parameters are still the same as used in the full-information GWI.
 
+###### 2.4.3.3 Sampling Sensitivity
+For a size study, a configuration run at several ensemble sizes or sampling designs, each repeated with its own seed (e.g. `SAMPLING_ITERATIONS=(latin-1e4 latin-1e4 latin-1e5 latin-1e5 mc-1e4 mc-1e4 ...)` with `SEED` set), the script measures how far each design's distribution is from the answer as N grows (`src/postprocessing/sampling_sensitivity.py`):
+1. It reads each run's quantiles (`GWI_timeseries-quantiles_*.nc`, so `QUANTILE_STEP` must be set), in each definition's study year: the end of the regressed years, or the last year with a value (CGWL), in every run.
+2. The reference is the `all` run's quantiles if there is one (the exact answer); otherwise the mean of the runs at the largest N, against which the errors are only relative.
+3. Each run's error at each temperature percentile p is its value less the reference's, `Q_run(p) − Q_reference(p)`, in K.
+4. For each design and N, across its seeds, at each temperature percentile: the bias (mean error), the spread (standard deviation), the RMS error and `abs_error_95`, the 95th percentile across the seeds of the absolute errors (always 95, whatever p is: 95% of the runs have their Q(p) within it of the reference's). At the headline temperature percentiles these are written to `results/<tag>/aggregated/.../GWI_headlines-sampling-error_<configuration>.csv`.
+
+Configurations whose runs are all the same design and the same size (plain repeats) are skipped, with a note. The module's docstring explains why several seeds of each size are needed, and why an `all` run is the ideal reference.
+
 
 ##### 2.4.4. Output Structure
 Results are organized hierarchically, in a folder per `OUTPUT_TAG` (`untagged` when it is empty):

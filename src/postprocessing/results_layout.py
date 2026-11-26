@@ -53,7 +53,10 @@ The interim results and the inputs, in the same scheme:
 The configuration follows: the inputs, the regressed variables, the sample
 (sample_name) and the regressed years, as each file needs. The combine
 step's averages keep the names, ending in AVERAGE, and its historical-only
-series are GWI_timeseries-summary-<DEFINITION>_HISTORICAL-ONLY_.
+series are GWI_timeseries-summary-<DEFINITION>_HISTORICAL-ONLY_. A size
+study's sampling errors (see sampling_sensitivity) are
+GWI_headlines-sampling-error_<configuration>.csv, with no sample field,
+since they compare every sample of the configuration.
 The names are kept short: a file name has at most 255 bytes, a limit of
 the filesystem.
 """

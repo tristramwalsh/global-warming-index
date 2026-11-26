@@ -13,6 +13,7 @@ import src.method.warming_definitions as warming_definitions
 import src.postprocessing.iteration_averaging as iteration_averaging
 import src.postprocessing.results_reading as results_reading
 import src.postprocessing.historical_only as historical_only
+import src.postprocessing.sampling_sensitivity as sampling_sensitivity
 import src.plotting.figure_selection as figure_selection
 import src.plotting.figures_base as figures_base
 import src.plotting.figures_historical as figures_historical
@@ -489,3 +490,12 @@ if __name__ == '__main__':
     # 6. Plot the historical-only results
     overarching_historical_only_plotter(
         results_dfs, obs_dfs, priors_dfs)
+
+    # 7. The sampling sensitivity of every size study (a configuration run
+    # at several ensemble sizes or designs): each (design, N)'s error
+    # against the reference, at each definition's study year, written to
+    # a CSV beside the averages; kept for its figures
+    print('\nSampling sensitivity')
+    sampling_studies = sampling_sensitivity.calculate_sampling_sensitivity()
+    if not sampling_studies:
+        print('No size studies: no sampling sensitivity to draw.')
