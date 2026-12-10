@@ -415,6 +415,10 @@ For a size study, a configuration run at several ensemble sizes or sampling desi
 3. Each run's error at each temperature percentile p is its value less the reference's, `Q_run(p) − Q_reference(p)`, in K.
 4. For each design and N, across its seeds, at each temperature percentile: the bias (mean error), the spread (standard deviation), the RMS error and `abs_error_95`, the 95th percentile across the seeds of the absolute errors (always 95, whatever p is: 95% of the runs have their Q(p) within it of the reference's). At the headline temperature percentiles these are written to `results/<tag>/aggregated/.../GWI_headlines-sampling-error_<configuration>.csv`.
 
+Each studied configuration's figures go to `plots/<tag>/sampling/` (`src/plotting/figures_sampling.py`, whose docstring tables what each figure needs). The first, `Sampling-Guide_*`, explains how to read the rest from the study's own runs: one run's error at a temperature percentile, its error at every percentile, how the seeds' errors are summarised (bias, spread, the 95th percentile across seeds, 1.96 × RMS) and the whole-distribution distance (W1).
+
+The figures judge the errors against two tolerances derived from the 0.01 K step the headline values are reported to (`summaries.HEADLINE_ROUNDING`): 0.005 K (half the step), the criterion, and 0.002 K (a fifth), a stricter guide. A run whose error is e changes a rounded headline with probability |e| / 0.01 K, so a typical run of a design that meets 0.005 K changes it about 1 time in 5, and one that meets 0.002 K about 1 time in 12.
+
 Configurations whose runs are all the same design and the same size (plain repeats) are skipped, with a note. The module's docstring explains why several seeds of each size are needed, and why an `all` run is the ideal reference.
 
 
@@ -486,7 +490,7 @@ And for each selection as a whole:
 - `Historical_delta_contributions_*` = the sources of the change in the GWI from each year to the next
 - `Projected_warming_in_<year>_*` = the projected warming constrained by the final regressed range
 
-Alongside these, `plots/<tag>/iterations/` holds `Compare-Iterations_*` figures showing the spread between repeat iterations (only where there are two or more), `plots/<tag>/erfs/` and `plots/<tag>/priors/` the ERF and prior timeseries, and `plots/<tag>/picontrol/` two diagnostic figures of the piControl segments used for internal variability, against a rough estimate of the observed internal variability: `piControl_Selected_Segments_*` (running means) and `piControl_Internal_Variability_Distribution_*`.
+Alongside these, `plots/<tag>/iterations/` holds `Compare-Iterations_*` figures showing the spread between repeat iterations (only where there are two or more), `plots/<tag>/sampling/` the sampling-sensitivity figures of size studies (see Sampling Sensitivity above), `plots/<tag>/erfs/` and `plots/<tag>/priors/` the ERF and prior timeseries, and `plots/<tag>/picontrol/` two diagnostic figures of the piControl segments used for internal variability, against a rough estimate of the observed internal variability: `piControl_Selected_Segments_*` (running means) and `piControl_Internal_Variability_Distribution_*`.
 
 ##### 2.4.5. Data Inputs
 

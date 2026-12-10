@@ -158,6 +158,7 @@ How the functions connect:
                                      definition's study year
     reference_quantiles              step 3
     error_statistics                 steps 4 and 5
+    distribution_distance            each run's W1, for the figures
     statistics_table                 the CSV's table, at the headline
                                      temperature percentiles
 
@@ -178,6 +179,7 @@ import pandas as pd
 import xarray as xr
 
 import src.postprocessing.results_layout as results_layout
+import src.outputs.summaries as summaries
 
 
 # The design whose run is the exact answer: every member of the grid
@@ -189,6 +191,35 @@ HEADLINE_PERCENTILES = (5, 17, 50, 83, 95)
 
 # The start of a quantile file's name (see OUTPUT NAMES in results_layout)
 QUANTILE_FILE_START = 'GWI_timeseries-quantiles_'
+
+# The tolerances a design and size are judged on, in K, derived from the
+# step the headline values are reported to (summaries.HEADLINE_ROUNDING,
+# 0.01 K), because what matters is whether sampling can change a published,
+# rounded value.
+#
+# Why a fraction of the rounding step: if a run's error is e, the rounded
+# value changes only when a rounding boundary lies between the true value
+# and the run's, which (the true value being anywhere within its step)
+# happens with probability |e| / HEADLINE_ROUNDING. So:
+#   - a run whose error is at the tolerance changes the rounded headline
+#     with probability TOLERANCE / HEADLINE_ROUNDING;
+#   - a typical run does so less often: for unbiased, near-normal errors
+#     whose 95th percentile across seeds is at the tolerance, the mean
+#     |error| is about 0.41 x the tolerance (sqrt(2/pi) / 1.96), so the
+#     chance is about 0.41 x TOLERANCE / HEADLINE_ROUNDING.
+# TOLERANCE, half the step (0.005 K), the criterion: a run at the tolerance
+# changes the rounded value half the time, a typical run about 1 time in 5.
+TOLERANCE = summaries.HEADLINE_ROUNDING / 2
+# TOLERANCE_STRICT, a fifth of the step (0.002 K), a stricter guide drawn
+# beside it: a run at it changes the rounded value 1 time in 5, a typical
+# run about 1 time in 12. Meeting it takes about (5/2)^2 = 6 times the
+# members of TOLERANCE, for errors that shrink like 1/sqrt(N).
+TOLERANCE_STRICT = summaries.HEADLINE_ROUNDING / 5
+
+# The temperature percentiles the whole-distribution distance (W1) averages
+# over: the extreme levels (0 and 100, a run's lowest and highest member)
+# are left out, being far noisier than the rest and of no use to anyone
+W1_LEVELS = (0.5, 99.5)
 
 
 def read_samples(folder):
@@ -445,6 +476,33 @@ def error_statistics(quantiles, reference):
         n_seeds=('group', [int(((errors['design'] == design)
                                 & (errors['n_members'] == n)).sum())
                            for design, n in groups]))
+
+
+def distribution_distance(errors):
+    """Each run's whole-distribution distance from the reference: one
+    number, in K, for how far its whole distribution is off.
+
+    errors:
+        each run's errors (see error_statistics), (run, definition,
+        output_variable, percentile)
+    Returns a DataArray (run, definition, output_variable): the mean of
+    |error| over the temperature percentiles from 0.5 to 99.5 (W1_LEVELS).
+
+    In plain words: at each temperature percentile p, take how far the
+    run's value is from the reference's, ignoring the sign; then average
+    over p. On a plot of the run's error against p, it's the area between
+    the curve and zero, divided by the width. It is the Wasserstein-1
+    distance between the two distributions (the area between their
+    cumulative distribution functions), leaving out the extreme 0.5% at
+    each end. Unlike the error at one percentile, it can't be small just
+    because the run happens to cross the reference at that level.
+    """
+    # The levels averaged over: (run, definition, output_variable, levels)
+    low, high = W1_LEVELS
+    within = errors.sel(percentile=slice(low, high))
+    # The mean |error| over them (the levels are evenly spaced, so the mean
+    # is the area divided by the width): (run, definition, output_variable)
+    return abs(within).mean('percentile')
 
 
 def statistics_table(statistics, years, reference_label):

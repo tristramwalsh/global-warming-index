@@ -92,6 +92,16 @@ import src.infrastructure.compute_resources as compute_resources
 import src.method.attribution as attribution
 
 
+# The step the headline values are reported to, in K: 0.01 (e.g. 1.36 K of
+# human-induced warming, as the IGCC reports and the GWI's papers quote).
+# Nothing here rounds: the CSVs and netCDF keep every digit, and the values
+# are rounded where they are written up. Kept as a value so anything that
+# depends on the reporting precision says so and reads it from one place:
+# the sampling-sensitivity tolerances (sampling_sensitivity.TOLERANCE) are
+# derived from it.
+HEADLINE_ROUNDING = 0.01
+
+
 def years_per_block_limits(sample):
     """The most years (or windows) of the ensemble to rebuild at once that
     the threads, and the memory, allow: (by_threads, by_memory).

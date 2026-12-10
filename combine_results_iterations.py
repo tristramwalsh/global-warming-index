@@ -14,6 +14,7 @@ import src.postprocessing.iteration_averaging as iteration_averaging
 import src.postprocessing.results_reading as results_reading
 import src.postprocessing.historical_only as historical_only
 import src.postprocessing.sampling_sensitivity as sampling_sensitivity
+import src.plotting.figures_sampling as figures_sampling
 import src.plotting.figure_selection as figure_selection
 import src.plotting.figures_base as figures_base
 import src.plotting.figures_historical as figures_historical
@@ -499,3 +500,5 @@ if __name__ == '__main__':
     sampling_studies = sampling_sensitivity.calculate_sampling_sensitivity()
     if not sampling_studies:
         print('No size studies: no sampling sensitivity to draw.')
+    # ... and its figures, into plots/<tag>/sampling/
+    figures_sampling.draw_sampling_figures(sampling_studies)
