@@ -75,6 +75,7 @@ import src.method.regression as regression
 import src.method.release as release
 import src.method.sampling as sampling
 import src.infrastructure.compute_resources as compute_resources
+import src.infrastructure.progress as progress
 import src.postprocessing.results_layout as results_layout
 import src.infrastructure.run_log as run_log
 import src.method.warming_definitions as warming_definitions
@@ -1065,8 +1066,8 @@ def definition_headline_years(name, hl_years, headline_years,
     # ... those the definition has a value for
     missing = [y for y in years if y not in years_available]
     if missing and note_missing:
-        print(f'({name}: no value for headline year(s) {missing}, whose '
-              'window reaches beyond the years available)', end=' ')
+        print(f'  ({name}: no value for headline year(s) {missing}, whose '
+              'window reaches beyond the years available)')
     return [y for y in years if y in years_available]
 
 
@@ -1148,8 +1149,11 @@ def attributed_percentiles(sample, cfg):
         # The annual timeseries always; the others if asked for
         if name != 'annual' and name not in cfg.definitions:
             continue
-        time_start = dt.datetime.now()
-        print(f'Calculating the {name} timeseries', end=' ')
+        # Its heading; its progress bar follows, on the next line, then its
+        # time
+        per_block = summaries.years_per_block(sample)
+        print(f'Calculating the {name} timeseries, {per_block} '
+              f'year{"s" if per_block > 1 else ""} per block:')
         # Its name in the outputs, e.g. 'SR15'
         file_name = definition['file_name']
 
@@ -1157,10 +1161,11 @@ def attributed_percentiles(sample, cfg):
         # definition, rebuilt from T_mod and T_obs with it applied first,
         # and the percentiles across the members at every level taken:
         # (levels_taken, t, variables)
-        years, percentiles = summaries.definition_timeseries(
-            sample, levels_taken, definition['function'], cfg.start_trunc,
-            cfg.end_trunc, definition['years_before'],
-            definition['years_after'])
+        with progress.timed(f'  the {name} timeseries'):
+            years, percentiles = summaries.definition_timeseries(
+                sample, levels_taken, definition['function'],
+                cfg.start_trunc, cfg.end_trunc, definition['years_before'],
+                definition['years_after'], report=True)
 
         # The summary: the percentiles at its levels, (SIGMAS, t,
         # variables) ...
@@ -1184,7 +1189,6 @@ def attributed_percentiles(sample, cfg):
         if name in cfg.definitions:
             rows.append(get_headline_results_rows(
                 name, timeseries[file_name], hl_years, cfg.headline_years))
-        print(f'... took {dt.datetime.now() - time_start}')
 
     # The headlines: every definition's rows in one table (None if none)
     rows = [r for r in rows if r is not None]
@@ -1220,7 +1224,6 @@ def observed_percentiles(gmt, cfg):
         f'Definitions for observations ({cfg.headline_years})')
     timeseries, rows = {}, []
     for name, definition in WARMING_DEFINITIONS.items():
-        print(f'Calculating the {name} timeseries (Obs)', end=' ')
         # Every year whose window lies within the observed years
         observed = summaries.observed_timeseries_table(
             gmt, SIGMAS, definition['function'],
@@ -1231,7 +1234,7 @@ def observed_percentiles(gmt, cfg):
         # Its rows at the headline years
         rows.append(get_headline_results_rows(
             name, observed, hl_years, cfg.headline_years))
-        print('... done')
+        print(f'Calculating the {name} timeseries (Obs) ... done')
     rows = [r for r in rows if r is not None]
     return timeseries, (pd.concat(rows, axis=0) if rows else None)
 
@@ -1711,6 +1714,11 @@ def write_outputs(cfg, n_members, n_observed_members, attributed, observed,
 
 def main(argv):
     """Run the GWI for the options in argv (see read_argv_config)."""
+    # Every line of output to the log as soon as it's printed: the output
+    # goes to a file (Slurm's, or tee's in direct mode), which Python would
+    # otherwise fill in large chunks, so a running job's log would lag far
+    # behind it and look stuck
+    sys.stdout.reconfigure(line_buffering=True)
     time_alpha = dt.datetime.now()
 
     # Read the configuration, make the output folders, load the inputs
@@ -1723,36 +1731,38 @@ def main(argv):
     member_index = draw_members(cfg, inputs)
 
     run_log.log_section('Stages A, B and C')
-    time_start = dt.datetime.now()
 
     # Stage A: the modelled warming for every parameter set and ERF member,
     # (p, e, t, v)
-    T_mod, forcing_vars = modelled_warming(
-        erf=inputs.erf, params=inputs.params,
-        inc_pi_offset=cfg.inc_pi_offset, start_pi=cfg.start_pi,
-        end_pi=cfg.end_pi)
+    with progress.timed('Stage A, modelling'):
+        T_mod, forcing_vars = modelled_warming(
+            erf=inputs.erf, params=inputs.params,
+            inc_pi_offset=cfg.inc_pi_offset, start_pi=cfg.start_pi,
+            end_pi=cfg.end_pi)
 
     # Stage B: the scaling factors of every (parameter set, ERF member)
     # against every observed member and piControl segment
-    coefs = constrain(
-        T_mod=T_mod, forcing_vars=forcing_vars,
-        forc_Yrs=inputs.erf.year.to_numpy(),
-        gmt=inputs.gmt, pic=inputs.pic,
-        regress_vars=cfg.regress_vars, inc_reg_const=cfg.inc_reg_const,
-        start_regress=cfg.start_regress, end_regress=cfg.end_regress)
+    with progress.timed('Stage B, constraining'):
+        coefs = constrain(
+            T_mod=T_mod, forcing_vars=forcing_vars,
+            forc_Yrs=inputs.erf.year.to_numpy(),
+            gmt=inputs.gmt, pic=inputs.pic,
+            regress_vars=cfg.regress_vars,
+            inc_reg_const=cfg.inc_reg_const,
+            start_regress=cfg.start_regress, end_regress=cfg.end_regress)
 
     # Stage C: the drawn members, ready to be rebuilt as each output needs
     # them; the observed members lined up with the forcing years (stage
     # A's t axis), NaN after the observations end: (t, o)
-    sample = members.Sample(
-        T_mod=T_mod, coefs=coefs,
-        T_obs=inputs.gmt.reindex(year=inputs.erf.year).to_numpy(),
-        member_index=member_index, forcing_vars=forcing_vars,
-        regress_vars=cfg.regress_vars, inc_reg_const=cfg.inc_reg_const,
-        years=inputs.erf.year.to_numpy(),
-        n_threads=compute_resources.n_workers())
-    print(f'Modelling, constraining and sampling ... took '
-          f'{dt.datetime.now() - time_start}')
+    with progress.timed('Stage C, sampling (the drawn members, made ready '
+                        'to rebuild)'):
+        sample = members.Sample(
+            T_mod=T_mod, coefs=coefs,
+            T_obs=inputs.gmt.reindex(year=inputs.erf.year).to_numpy(),
+            member_index=member_index, forcing_vars=forcing_vars,
+            regress_vars=cfg.regress_vars, inc_reg_const=cfg.inc_reg_const,
+            years=inputs.erf.year.to_numpy(),
+            n_threads=compute_resources.n_workers())
 
     # Stage D: prepare computing resources to rebuild the ensemble members
     # Stop now if the outputs can't fit, and log what they should need

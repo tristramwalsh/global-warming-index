@@ -89,6 +89,7 @@ import pandas as pd
 import xarray as xr
 
 import src.infrastructure.compute_resources as compute_resources
+import src.infrastructure.progress as progress
 import src.method.attribution as attribution
 
 
@@ -238,7 +239,8 @@ def percentiles_as_csv_table(percentiles, sigmas, output_vars, labels):
     return table
 
 
-def windowed_percentiles(sample, levels, definition, windows):
+def windowed_percentiles(sample, levels, definition, windows,
+                         report=False):
     """The percentiles of a definition linear in time, e.g. the mean over a
     decade, in each window of years.
 
@@ -253,6 +255,9 @@ def windowed_percentiles(sample, levels, definition, windows):
         warming_definitions.mean_over_years
     windows:
         the windows, (first_year, last_year) pairs, both included
+    report:
+        whether to print progress lines as the blocks are done (see
+        src/infrastructure/progress.py)
     Returns an array (levels, windows, variables).
 
     The windows are taken years_per_block at a time: each block rebuilds
@@ -261,6 +266,8 @@ def windowed_percentiles(sample, levels, definition, windows):
     """
     # How many windows to take at once
     windows_per_block = years_per_block(sample)
+    # The progress, counted in windows (one per output year), if reported
+    tracker = progress.Progress(len(windows), 'years') if report else None
     # The percentiles of each block of windows: one (levels, windows,
     # variables) array per block
     block_percentiles = []
@@ -271,12 +278,16 @@ def windowed_percentiles(sample, levels, definition, windows):
         # Its percentiles: (levels, windows, variables)
         block_percentiles.append(
             percentiles_by_year_and_variable(ensemble, levels))
+        # The block done
+        if tracker:
+            tracker.advance(ensemble.shape[0])
     # Every window's percentiles: (levels, windows, variables)
     return np.concatenate(block_percentiles, axis=1)
 
 
 def definition_timeseries(sample, levels, definition, first_output_year,
-                          last_output_year, years_before, years_after):
+                          last_output_year, years_before, years_after,
+                          report=False):
     """A definition's timeseries: its percentiles in every output year
     whose window lies within the output years.
 
@@ -293,6 +304,8 @@ def definition_timeseries(sample, levels, definition, first_output_year,
     years_before, years_after:
         each year's window, from years_before years before it to years_after
         years after it
+    report:
+        whether to print progress lines (see windowed_percentiles)
     Returns (years, percentiles):
         years: the years, (t,)
         percentiles: array (levels, t, variables)
@@ -302,7 +315,8 @@ def definition_timeseries(sample, levels, definition, first_output_year,
     years, windows = definition_years(first_output_year, last_output_year,
                                       years_before, years_after)
     # The ensemble's value in each window, and its percentiles
-    return years, windowed_percentiles(sample, levels, definition, windows)
+    return years, windowed_percentiles(sample, levels, definition, windows,
+                                       report)
 
 
 def definition_years(first_output_year, last_output_year, years_before,
