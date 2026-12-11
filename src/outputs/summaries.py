@@ -90,6 +90,7 @@ import xarray as xr
 
 import src.infrastructure.compute_resources as compute_resources
 import src.infrastructure.progress as progress
+import src.infrastructure.run_log as run_log
 import src.method.attribution as attribution
 
 
@@ -114,23 +115,16 @@ def years_per_block_limits(sample):
     by_memory: the most years whose block, and the copy the percentiles
         make of it (2 × years × sample.bytes_per_year), fit in the memory
         that was free when the sample was made, less the rebuild's own
-        working memory (sample.rebuild_working_bytes), and at least one;
-        None if the free memory can't be told (e.g. on macOS)
+        working memory (sample.rebuild_working_bytes), and at least one
 
-    This only sizes the blocks; it never stops the run. The measured free
-    memory can understate what is free (under Slurm the job's use counts
-    file cache the system would reclaim), so if even one year looks short,
-    the blocks are one year, and compute_resources.check_memory, which
-    checks the expected peak against the job's limit, decides whether the
-    run can go ahead.
+    This only sizes the blocks; it never stops the run. If even one year
+    looks short of memory, the blocks are one year, and
+    compute_resources.check_memory decides whether the run can go ahead.
     """
     # The threads' limit: one (year, variable) calculation per thread
     by_threads = max(1, sample.n_threads // len(sample.output_vars))
-    # The memory's limit, if the free memory is known
-    if sample.memory_available is None:
-        return by_threads, None
     # The memory for the blocks: what was free, less the rebuild's own
-    for_blocks = sample.memory_available - sample.rebuild_working_bytes
+    for_blocks = sample.memory_free - sample.rebuild_working_bytes
     # ... in years, each year of a block needing bytes_per_year twice, and
     # at least one
     by_memory = max(1, int(for_blocks // (2 * sample.bytes_per_year)))
@@ -166,10 +160,46 @@ def years_per_block(sample):
     complete ensemble (790 million members, 6 variables) needs ~19 GB per
     year of the ensemble, so four-year blocks need ~150 GB.
     """
-    # The threads' and the memory's limits
+    # The smaller of the threads' and the memory's limits
+    return min(years_per_block_limits(sample))
+
+
+def log_years_per_block(sample):
+    """Log how many years (or windows) each block of rebuilt members holds,
+    and how each limit was worked out (see years_per_block_limits).
+
+    sample: members.Sample
+
+    The block size sets both the run's speed and its peak memory, and it
+    comes from figures found at run time (the threads, the free memory),
+    which differ from machine to machine. Showing the working means a log
+    says why a run used the blocks it did, e.g. that a laptop's 11 threads
+    for 6 variables allow only one year at a time, keeping 6 threads busy.
+    """
     by_threads, by_memory = years_per_block_limits(sample)
-    # The smaller of the two (the threads' alone if the memory is unknown)
-    return by_threads if by_memory is None else min(by_threads, by_memory)
+    n_threads, n_vars = sample.n_threads, len(sample.output_vars)
+    # The threads' limit: its rule, and how many threads it keeps busy
+    rule = f'⌊{n_threads} / {n_vars}⌋' + (
+        ', but at least 1' if n_threads < n_vars else '')
+    busy = min(by_threads * n_vars, n_threads)
+    run_log.log_section('Blocks of years')
+    print(f'Threads: {n_threads}, for {n_vars} output variables '
+          f'({", ".join(sample.output_vars)})\n'
+          f'  so the threads allow {by_threads} year(s) per block ({rule}, '
+          f'keeping {busy} of the {n_threads} threads busy)', flush=True)
+    # The memory's limit: what was free, less the rebuild's own, in blocks
+    # of 2 × bytes per year
+    print(f'Memory free once the sample was made: '
+          f'{compute_resources.describe_bytes(sample.memory_free)}\n'
+          f'  less the rebuild\'s working memory, '
+          f'{compute_resources.describe_bytes(sample.rebuild_working_bytes)}, '
+          f'at 2 × {compute_resources.describe_bytes(sample.bytes_per_year)} '
+          f'per year (the members, and the percentiles\' copy)\n'
+          f'  so the memory allows {by_memory} year(s) per block', flush=True)
+    # The smaller of the two, and which set it
+    set_by = 'the threads' if by_threads <= by_memory else 'the memory'
+    print(f'Years per block: {years_per_block(sample)}, set by {set_by}',
+          flush=True)
 
 
 def block_bytes(sample):

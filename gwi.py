@@ -892,8 +892,8 @@ def load_inputs(cfg):
 
 
 def log_configuration(cfg, inputs, folders):
-    """Log the Slurm resources and the run's configuration."""
-    compute_resources.log_slurm_configuration()
+    """Log the compute resources and the run's configuration."""
+    compute_resources.log_compute_resources()
     run_log.log_section('Run configuration')
     forc_Yrs = inputs.erf.year.to_numpy()
     temp_Yrs = inputs.gmt.year.to_numpy()
@@ -1765,16 +1765,12 @@ def main(argv):
             n_threads=compute_resources.n_workers())
 
     # Stage D: prepare computing resources to rebuild the ensemble members
+    # How many years of the ensemble each block holds, and why
+    summaries.log_years_per_block(sample)
     # Stop now if the outputs can't fit, and log what they should need
     expected_memory = compute_resources.check_memory(
         held_bytes=sample.nbytes + coefs.obs.nbytes + coefs.pic.nbytes,
         block_bytes=summaries.block_bytes(sample))
-    # How many years of the ensemble each block holds, and what limits it
-    by_threads, by_memory = summaries.years_per_block_limits(sample)
-    memory_says = ('cannot be told' if by_memory is None
-                   else f'allows {by_memory}')
-    print(f'Years per block: {summaries.years_per_block(sample)} (the '
-          f'threads allow {by_threads}; the memory {memory_says})')
     # Stop now if the releases asked for can't be made
     check_releases(sample, cfg)
 

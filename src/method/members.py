@@ -353,8 +353,8 @@ class Sample:
         self.beta = scaling_factors(coefs, member_index)
         # The memory still free now that the sample holds all of that, for
         # the outputs' blocks of rebuilt members (see
-        # summaries.years_per_block); None if it can't be told
-        self.memory_available = compute_resources.memory_available()
+        # summaries.years_per_block)
+        self.memory_free = compute_resources.memory_free()
 
     @property
     def n_members(self):

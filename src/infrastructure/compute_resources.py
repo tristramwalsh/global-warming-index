@@ -1,237 +1,252 @@
-"""CPUs, memory and Slurm: how many workers to use, threaded percentiles,
-and checking and reporting what a run costs.
+"""CPUs and memory: what a run may use, how many workers to start, threaded
+percentiles, and checking and reporting what a run costs.
+
+A run is in one of four places, and finds what it may use in one of two
+ways:
+
+    In a Slurm job: ask Slurm what the job was given
+      1. a batch job (sbatch, e.g. through run-gwi.sh)
+      2. an interactive job (srun --pty /bin/bash)
+    Not in a Slurm job: ask the machine what it has
+      3. a cluster's login node, shared with everyone logged in
+      4. a laptop (macOS, or Linux, e.g. WSL)
+
+One trap: salloc, on this cluster, gives a shell on the login node it was
+typed on, not on the job's node. A run started there is in case 3, not 2,
+whatever its job says, so it is treated as such, with a note saying so.
+
+In a Slurm job, one call, `scontrol show job <id>`, gives the job's CPUs,
+memory and time limit, the same way in a batch job and an interactive one.
+Going over the job's memory gets it killed, so a run that won't fit stops
+before it starts. Off Slurm, the machine's CPUs and memory are counted
+(psutil); going over its memory only slows the run, as the system swaps,
+so that is a warning instead.
 """
+import dataclasses
 import functools
-import os
-import re
-import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
-
-import numpy as np
-
-import src.infrastructure.run_log as run_log
 import gc
 import multiprocessing as mp
-from concurrent.futures import ProcessPoolExecutor
+import os
+import platform
+import re
+import resource
+import shutil
+import subprocess
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+
+import numpy as np
+import psutil
+
+import src.infrastructure.run_log as run_log
 
 
-# lru_cache makes Python work the answer out on the first call and hand back
-# that same stored number on every later call. Several of the pool sites sit
-# inside loops, so without it we would fork a scontrol subprocess hundreds of
-# times per run. It also guarantees the count cannot change mid-run.
+# ── What the run may use ────────────────────────────────────────────────────
+
+@dataclasses.dataclass(frozen=True)
+class Allocation:
+    """What this run may use (see allocation).
+
+    where: where the run is, in a few words, for the log
+    cpus: the number of CPUs to use
+    memory: the most memory the run may use, in bytes: the job's limit in a
+        Slurm job, or else the machine's total
+    in_slurm: whether the run is in a Slurm job, so that going over the
+        memory gets it killed
+    time_limit: the job's time limit as Slurm writes it, e.g. 1-12:00:00 for
+        a day and 12 hours; None off Slurm
+    """
+    where: str
+    cpus: int
+    memory: int
+    in_slurm: bool
+    time_limit: str | None
+
+
+# Worked out once, on the first call: it can't change during the run, and
+# the pool sites, some of them in loops, ask for the CPUs often
 @functools.lru_cache(maxsize=1)
-def n_workers():
-    """Return the number of CPUs actually allocated to this job.
+def allocation():
+    """What this run may use, as an Allocation: asked of Slurm in a Slurm
+    job, or else of the machine (see the module's docstring)."""
+    if 'SLURM_JOB_ID' in os.environ:
+        job = _slurm_allocation()
+        # None if this shell isn't on the job's node (e.g. salloc's)
+        if job is not None:
+            return job
+    return _machine_allocation()
 
-    os.cpu_count() reports the whole node rather than the allocation, so a pool
-    sized by it oversubscribes the job's memory cgroup and the workers get
-    OOM-killed.
 
-    Worker death used to be unrecoverable: mp.Pool respawns the dead worker but
-    never fails the task it was holding, so map()/imap() blocked forever and the
-    job burned its whole walltime at zero CPU. The pool sites now use
-    ProcessPoolExecutor, which raises BrokenProcessPool instead -- but sizing
-    the pool correctly is still what stops the workers being killed in the
-    first place.
+def _slurm_allocation():
+    """What this Slurm job was given, from `scontrol show job <id>`, or
+    None if this shell is not on the job's node.
 
-    No single source covers every way these scripts get run, so three are tried
-    in descending order of trustworthiness:
-
-      1. Environment variables - set by sbatch/srun job steps (gwi.py).
-      2. scontrol              - interactive shells attach to step_extern,
-                                 which sets none of those variables, so ask
-                                 the scheduler directly (combine script).
-      3. CPU affinity          - not under SLURM at all (login node, laptop).
+    scontrol prints the job's details as Name=value pairs, e.g.
+        JobName=gwi_… BatchFlag=1 Partition=Medium TimeLimit=1-12:00:00
+        NodeList=ouce-cn58 NumCPUs=30
+        AllocTRES=cpu=30,mem=240G,node=1,billing=30
+    BatchFlag is 1 for a batch job and 0 for an interactive one, NodeList
+    is the job's node (our jobs have one), and AllocTRES lists what the job
+    was allocated, its memory included.
     """
-    # 1. Believe any count already stated explicitly. GWI_NUM_WORKERS is the
-    #    manual override; the SLURM_* pair is set inside real job steps.
-    #    CPUS_PER_TASK is preferred because CPUS_ON_NODE reports the node's
-    #    whole allocation, which over-counts if a job runs >1 task per node.
-    #    .get(var, '') with .isdigit() rejects missing/empty/malformed at once.
-    for var in ('GWI_NUM_WORKERS', 'SLURM_CPUS_PER_TASK', 'SLURM_CPUS_ON_NODE'):
-        if os.environ.get(var, '').isdigit():
-            return max(1, int(os.environ[var]))
-
-    # 2. Inside a SLURM job, but the variables above are absent - this is an
-    #    interactive (step_extern) shell, so ask the scheduler itself. Note
-    #    that sched_getaffinity and the cpuset cgroup are NOT restricted to the
-    #    allocation on arc-htc, so they cannot stand in here. Any failure falls
-    #    through to step 3 rather than killing the run.
-    job_id = os.environ.get('SLURM_JOB_ID')
-    if job_id:
-        try:
-            output = subprocess.run(
-                ['scontrol', 'show', 'job', job_id],
-                capture_output=True, text=True, timeout=10).stdout
-            match = re.search(r'NumCPUs=(\d+)', output)
-            if match:
-                return max(1, int(match.group(1)))
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-    # 3. No SLURM allocation at all. Prefer the CPUs this process is permitted
-    #    to run on, since unlike os.cpu_count() that respects taskset/cpuset
-    #    pinning where it exists. sched_getaffinity is Linux-only though, so on
-    #    macOS/Windows fall back to the plain core count.
-    if hasattr(os, 'sched_getaffinity'):
-        n_available = len(os.sched_getaffinity(0))
-    else:
-        n_available = os.cpu_count() or 1
-
-    # Finding scontrol on PATH but no job ID means we are on a cluster machine
-    # outside any allocation, i.e. a login/head node, where nothing caps us and
-    # the damage lands on other users. An ordinary machine sees no warning.
-    if shutil.which('scontrol'):
-        run_log.note(
-            f'No SLURM allocation found, so falling back to {n_available} '
-            f'workers. On a login/head node that spawns {n_available} '
-            f'processes and degrades it for everyone else. Request an '
-            f'interactive node instead (srun -p interactive -c 16 '
-            f'--mem-per-cpu=2G --pty /bin/bash), or cap the workers '
-            f'explicitly (GWI_NUM_WORKERS=4 python <script>.py).')
-
-    return n_available
-
-
-def _job_cgroup_value(filename):
-    """Read one of Slurm's memory counters for this job, in bytes.
-
-    Slurm confines each job to a 'cgroup', a kernel accounting box, and
-    reports its memory through small files. filename is the counter's name
-    under cgroup v2. Nodes running the older cgroup v1, such as ARC's, keep
-    the same counters elsewhere under other names, and those are read
-    instead. Returns None when not running under Slurm, or if neither can be
-    read.
-
-    In the pipeline: behind job_memory_limit and job_memory_peak, which
-    gwi.py uses to report memory in its log, and to refuse up front a run
-    whose results cannot fit.
-
-    Replaces a version that read only the cgroup v2 layout, so on ARC both
-    came back as None: the log showed '?' and the up-front check was
-    skipped.
-    """
-    job_id = os.environ.get('SLURM_JOB_ID')
-    if not job_id:
-        return None
-    v1_names = {'memory.max': 'memory.limit_in_bytes',
-                'memory.peak': 'memory.max_usage_in_bytes',
-                'memory.current': 'memory.usage_in_bytes'}
-    paths = [
-        f'/sys/fs/cgroup/system.slice/slurmstepd.scope/job_{job_id}/'
-        f'{filename}',
-        f'/sys/fs/cgroup/memory/slurm/uid_{os.getuid()}/job_{job_id}/'
-        f'{v1_names[filename]}',
-        ]
-    for path in paths:
-        try:
-            with open(path) as fh:
-                return int(fh.read())
-        except (OSError, ValueError):
-            continue
-    return None
-
-
-def job_memory_limit():
-    """Return the memory this job may use, in bytes, or None outside Slurm.
-
-    Set by --cpus-per-task x --mem-per-cpu. Exceeding it is what gets a run
-    killed, so it is the number worth checking against before starting work.
-    """
-    return _job_cgroup_value('memory.max')
-
-
-def job_memory_peak():
-    """Return the most memory this job has used at once, in bytes.
-
-    This is the kernel's own high-water mark for the job. It is a better
-    figure than the MaxRSS that `sacct` reports, which adds up the memory of
-    every worker process separately (so double-counts whatever they share
-    with the parent) and only samples every 10 seconds (so misses brief
-    peaks). This counts shared memory once and misses nothing.
-    """
-    return _job_cgroup_value('memory.peak')
-
-
-def memory_available():
-    """Return the memory this job can still use, in bytes, or None if it
-    can't be told.
-
-    Under Slurm: the job's limit less what the job uses now (its cgroup's
-    counters; the use includes file cache the system would reclaim, so this
-    can understate what is free). Otherwise, on Linux: the machine's
-    available memory (MemAvailable in /proc/meminfo). Elsewhere (e.g.
-    macOS): None.
-    """
-    # Under Slurm, the job's own limit and use
-    limit = job_memory_limit()
-    used = _job_cgroup_value('memory.current')
-    if limit is not None and used is not None:
-        return max(0, limit - used)
-    # Otherwise the machine's available memory, where Linux reports it
+    job_id = os.environ['SLURM_JOB_ID']
+    # The job's details, as Name=value pairs
     try:
-        with open('/proc/meminfo') as fh:
-            for line in fh:
-                if line.startswith('MemAvailable:'):
-                    # Given in kB
-                    return int(line.split()[1]) * 1024
-    except (OSError, ValueError):
-        pass
-    return None
+        details = subprocess.run(
+            ['scontrol', 'show', 'job', job_id], capture_output=True,
+            text=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            f'Could not ask Slurm what job {job_id} was given (scontrol '
+            f'show job {job_id}): {error}') from error
+    fields = dict(re.findall(r'(\w+)=(\S*)', details))
+    # A shell of the job's, but not on its node: e.g. salloc's, on the
+    # login node it was typed on, where nothing the job was given applies
+    host = platform.node().split('.')[0]
+    if host != fields['NodeList']:
+        run_log.note(
+            f'This shell belongs to Slurm job {job_id}, but is on {host}, '
+            f'not the job\'s node {fields["NodeList"]} (as salloc\'s shell '
+            f'is), so the run uses {host}\'s CPUs and memory. To run on the '
+            f'job\'s node, start the run with srun, or use srun --pty '
+            f'/bin/bash rather than salloc.')
+        return None
+    # What was allocated, e.g. {'cpu': '30', 'mem': '240G', ...}
+    allocated = dict(item.split('=')
+                     for item in fields['AllocTRES'].split(','))
+    kind = 'batch' if fields['BatchFlag'] == '1' else 'interactive'
+    return Allocation(
+        where=(f'Slurm {kind} job {job_id} ({fields["JobName"]}), node '
+               f'{host}, partition {fields["Partition"]}'),
+        cpus=int(fields['NumCPUs']),
+        memory=_slurm_bytes(allocated['mem']),
+        in_slurm=True,
+        time_limit=fields['TimeLimit'])
 
+
+def _slurm_bytes(size):
+    """A memory size as Slurm writes it, e.g. '240G' or '4000M' (megabytes
+    if no unit), in bytes."""
+    number, unit = re.fullmatch(r'([\d.]+)([KMGT]?)', size).groups()
+    return int(float(number) * 1024**(' KMGT'.index(unit or 'M')))
+
+
+def _machine_allocation():
+    """What this machine has: all of its CPUs, and all of its memory.
+
+    On a cluster's login node (Slurm's tools are there, but there is no
+    job), nothing caps the run, and whatever it takes is taken from everyone
+    else logged in, so that is warned about.
+    """
+    host = platform.node()
+    if shutil.which('scontrol'):
+        where = (f'a cluster login node outside Slurm (host {host}), shared '
+                 f'with everyone logged in')
+        run_log.note(
+            f'Running on this login node, so using all {os.cpu_count()} of '
+            f'its CPUs, which slows it for everyone else. Use an '
+            f'interactive job instead (srun -p interactive -c 16 '
+            f'--mem-per-cpu=2G --pty /bin/bash).')
+    else:
+        # The operating system, as people call it
+        system = platform.system()
+        if 'microsoft' in platform.release().lower():
+            system = 'WSL'
+        elif system == 'Darwin':
+            system = 'macOS'
+        where = f'{system} on {host}'
+    return Allocation(where=where, cpus=os.cpu_count(),
+                      memory=psutil.virtual_memory().total, in_slurm=False,
+                      time_limit=None)
+
+
+def n_workers():
+    """The number of CPUs this run may use (see allocation)."""
+    return allocation().cpus
+
+
+def memory_free():
+    """The memory free for this run now, in bytes.
+
+    In a Slurm job: the job's limit, less what this process holds. Only
+    this process counts, as it is asked once stage A's worker processes
+    have finished.
+    Otherwise: the machine's available memory, what can be used without
+    swapping (the free memory, plus caches the system would give up), which
+    leaves room for the other programs running.
+    """
+    if allocation().in_slurm:
+        held = psutil.Process().memory_info().rss
+        return max(0, allocation().memory - held)
+    return psutil.virtual_memory().available
+
+
+def memory_peak():
+    """The most memory this process has used at once, in bytes. Its worker
+    processes are not counted, but the rebuilt blocks, the largest part,
+    are held here."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # Given in bytes on macOS, in KiB on Linux
+    return peak if platform.system() == 'Darwin' else peak * 1024
+
+
+# ── Reporting ───────────────────────────────────────────────────────────────
 
 def describe_bytes(n):
-    """Format a number of bytes as GiB, or '?' if it is not known."""
-    return '?' if n is None else f'{n / 1024**3:.1f} GiB'
+    """A number of bytes as GiB, or as MiB below 1 GiB (where GiB to one
+    decimal would show small runs' blocks as 0.0)."""
+    if n >= 1024**3:
+        return f'{n / 1024**3:.1f} GiB'
+    return f'{n / 1024**2:.0f} MiB'
 
 
-def log_slurm_configuration():
-    """Report the resources Slurm gave this job.
+def describe_cpu():
+    """The machine's CPU model and its number of CPUs, e.g. 'Apple M3 Pro,
+    11 CPUs (5 performance, 6 efficiency)', or the number alone if the
+    model can't be read.
+
+    Apple silicon has two kinds of core, the efficiency cores slower than
+    the performance ones, so the split is given there: the workers are
+    spread over both.
+    """
+    count = f'{os.cpu_count()} CPUs'
+    if platform.system() == 'Darwin':
+        def sysctl(name):
+            return subprocess.run(['sysctl', '-n', name], capture_output=True,
+                                  text=True).stdout.strip()
+        performance = sysctl('hw.perflevel0.physicalcpu')
+        efficiency = sysctl('hw.perflevel1.physicalcpu')
+        if performance and efficiency:
+            count += f' ({performance} performance, {efficiency} efficiency)'
+        return f'{sysctl("machdep.cpu.brand_string")}, {count}'
+    # Linux: the model, from the first processor's entry
+    with open('/proc/cpuinfo') as fh:
+        for line in fh:
+            if line.startswith('model name'):
+                return f'{line.split(":", 1)[1].strip()}, {count}'
+    return count
+
+
+def log_compute_resources():
+    """Report where the run is, and the CPUs, memory and time it may use.
 
     Every one of these has at some point been the explanation for why two
-    runs of the same configuration behaved differently: which node (their
-    CPUs and memory bandwidth differ), how much memory (what gets a run
-    killed), how many CPUs (the pool size), and the time limit (what turns a
-    slow run into a TIMEOUT). The job ID ties the log back to `sacct` and to
-    the batch directory it ends up in.
+    runs of the same configuration behaved differently: which machine
+    (their CPUs and memory bandwidth differ), how much memory (what gets a
+    run killed), how many CPUs (the pool size), and the time limit (what
+    turns a slow run into a TIMEOUT). A Slurm job's ID ties the log back to
+    `sacct` and to the batch directory it ends up in.
     """
-    run_log.log_section('Slurm configuration')
-    job_id = os.environ.get('SLURM_JOB_ID')
-    if job_id is None:
-        print(f'Not running under Slurm (host {os.uname().nodename})')
-        return
-    cpu_model = '?'
-    try:
-        with open('/proc/cpuinfo') as fh:
-            for line in fh:
-                if line.startswith('model name'):
-                    cpu_model = line.split(':', 1)[1].strip()
-                    break
-    except OSError:
-        pass
-    print(f'Job ID: {job_id}'
-          f'{" (" + os.environ["SLURM_JOB_NAME"] + ")" if os.environ.get("SLURM_JOB_NAME") else ""}\n'
-          f'Node: {os.uname().nodename}, partition '
-          f'{os.environ.get("SLURM_JOB_PARTITION", "?")}\n'
-          f'CPU: {cpu_model}\n'
-          f'CPUs allocated to job: {n_workers()} '
-          f'(node has {os.cpu_count()})\n'
-          f'Memory allocated to job: {describe_bytes(job_memory_limit())}\n'
-          f'Walltime limit: '
-          f'{os.environ.get("SLURM_JOB_END_TIME") and _walltime_remaining() or "?"}',
-          flush=True)
-
-
-def _walltime_remaining():
-    """Return the job's time limit as H:MM:SS, from Slurm's end-time stamp."""
-    try:
-        import datetime as _dt
-        end = int(os.environ['SLURM_JOB_END_TIME'])
-        start = int(os.environ.get('SLURM_JOB_START_TIME', end))
-        return str(_dt.timedelta(seconds=end - start))
-    except (KeyError, ValueError):
-        return '?'
+    found = allocation()
+    run_log.log_section('Compute resources')
+    print(f'Running on: {found.where}\n'
+          f'CPU: {describe_cpu()}\n'
+          f'CPUs used: {found.cpus}', flush=True)
+    if found.in_slurm:
+        print(f'Memory: {describe_bytes(found.memory)}, the job\'s limit\n'
+              f'Time limit: {found.time_limit}', flush=True)
+    else:
+        print(f'Memory: {describe_bytes(found.memory)}, the machine\'s, '
+              f'{describe_bytes(memory_free())} of it free now', flush=True)
 
 
 def check_memory(held_bytes, block_bytes):
@@ -251,27 +266,35 @@ def check_memory(held_bytes, block_bytes):
     message, and putting the figures in the log means a run that later dies
     can still be understood from its log alone. The inputs, stage A's
     emulator runs and the output tables come on top, and are not counted.
-    """
-    limit = job_memory_limit()
-    # The expected peak
-    expected = held_bytes + block_bytes
-    advice = ('lower the ensemble size (--ensemble-size, or the size in '
-              'RECIPE_SAMPLING_ITERATIONS), or raise the memory per CPU '
-              '(RECIPE_CPU_MEM in a run-gwi.sh recipe)')
 
+    In a Slurm job, a run over the job's limit stops here. Off Slurm, a
+    run whose blocks won't fit in the memory free now is warned about
+    instead: it will swap, and be slow, but may finish. (The sample is
+    already held, so it is the blocks that have to fit in what is free.)
+    """
+    found = allocation()
+    expected = held_bytes + block_bytes
+    smaller = ('lower the ensemble size (--ensemble-size, or the size in '
+               'RECIPE_SAMPLING_ITERATIONS)')
     run_log.log_section('Memory usage anticipated')
     print(f'Held throughout (the sample and the coefficients): '
           f'{describe_bytes(held_bytes)}\n'
           f'Largest block of rebuilt members: {describe_bytes(block_bytes)}\n'
           f'Expected memory peak: near {describe_bytes(expected)}, plus the '
           f'inputs\n'
-          f'Slurm allocated memory for job: {describe_bytes(limit)}',
-          flush=True)
-    if limit is not None and expected > limit:
+          f'Memory free now: {describe_bytes(memory_free())} of '
+          f'{describe_bytes(found.memory)}', flush=True)
+    if found.in_slurm and expected > found.memory:
         raise MemoryError(
             f'This run cannot fit in the memory it has been given: it needs '
             f'about {describe_bytes(expected)}, and this job may use only '
-            f'{describe_bytes(limit)}. To fix, {advice}.')
+            f'{describe_bytes(found.memory)}. To fix, {smaller}, or raise '
+            f'the memory per CPU (RECIPE_CPU_MEM in a run-gwi.sh recipe).')
+    if not found.in_slurm and block_bytes > memory_free():
+        print(f'Warning: the largest block is more than the memory free now, '
+              f'so the system will swap memory to disk, and the run will be '
+              f'slow. To fix, {smaller}, or close other programs.',
+              flush=True)
     return expected
 
 
@@ -281,19 +304,14 @@ def report_memory_used(expected_bytes):
     expected_bytes: the peak check_memory expected
     The partner of the 'Memory usage anticipated' block. Printing both
     means a log can be read on its own to see whether the estimate was
-    right, without going back to Slurm's accounting -- which is purged
-    eventually, and which in any case double-counts memory shared between
-    worker processes.
+    right, without going back to Slurm's accounting, which is purged
+    eventually.
     """
-    peak, limit = job_memory_peak(), job_memory_limit()
-    if peak is None:
-        print('Not available (not running under Slurm)')
-        return
-    share = f' ({peak / limit:.0%} used)' if limit else ''
-    print(f'Peak memory (usage): {describe_bytes(peak)} of '
-          f'{describe_bytes(limit)} allocated{share}, against the '
-          f'{describe_bytes(expected_bytes)} anticipated (plus the inputs)',
-          flush=True)
+    peak, memory = memory_peak(), allocation().memory
+    print(f'Peak memory (this process, not its workers): '
+          f'{describe_bytes(peak)} of {describe_bytes(memory)} '
+          f'({peak / memory:.0%}), against the {describe_bytes(expected_bytes)} '
+          f'anticipated (plus the inputs)', flush=True)
 
 
 def percentile_threaded(array, q, axis, n_threads=None):
