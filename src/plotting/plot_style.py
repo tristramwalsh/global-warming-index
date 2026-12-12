@@ -72,13 +72,15 @@ VAR_COLOURS = {
     'PiC': '#cecacd'
 }
 
-HEADLINE_COLOURS = {
+# Each warming definition's colour, in the figures that compare them
+DEFINITION_COLOURS = {
     'ANNUAL': '#5BA2D0',
     'SR15': '#9CCFD8',
     'AR6': '#EE8679',
     'CGWL': '#A88BFA'
 }
-HEADLINE_LINE_STYLE = {
+# ... and, in those figures, each variable's line style
+VARIABLE_LINE_STYLES = {
     'Tot': 'solid',
     'Ant': 'dashed',
     'Nat': 'dotted'

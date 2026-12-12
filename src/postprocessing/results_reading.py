@@ -328,7 +328,7 @@ def load_historical_only_dfs(results_dfs):
                 for hist_file in hist_files:
                     _df = pd.read_csv(_path + hist_file,
                                       index_col=0, header=[0, 1], skiprows=0)
-                    headline_name = hist_file.split(
+                    definition = hist_file.split(
                         'GWI_timeseries-summary-')[1].split(
                         '_HISTORICAL-ONLY')[0]
 
@@ -339,7 +339,7 @@ def load_historical_only_dfs(results_dfs):
                             'HISTORICAL-ONLY'] = {}
 
                     results_dfs[scen][ens][reg_vars][
-                        'HISTORICAL-ONLY'].update({headline_name: _df})
+                        'HISTORICAL-ONLY'].update({definition: _df})
 
     return results_dfs
 

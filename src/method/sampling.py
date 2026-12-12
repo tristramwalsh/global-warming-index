@@ -24,8 +24,8 @@ The designs (DESIGNS), each treating the four sources alike:
            equally often (to within one), the axes paired at random (a
            Latin hypercube over the four axes), and no member is used
            twice until every member has been used once: the complete
-           ensemble when N is its size, and beyond it, every member
-           ⌊N / M⌋ or ⌈N / M⌉ times
+           ensemble when N is its size, A, and beyond it, every member
+           ⌊N / A⌋ or ⌈N / A⌉ times
     all    every member of the complete ensemble: no sampling error, and
            the same members every time
 
@@ -252,7 +252,7 @@ def balanced_positions(n_axis, ensemble_size, rng):
 # sample at most half the complete ensemble the repeats shrink by a factor of
 # ~4 or more a round, so even 1e9 repeats need ~15; this many means
 # something is wrong. Set from the 2026-11-24 tests (a toy ensemble of 3024
-# members at N/M up to 0.5, and IGCC-2025 with HadCRUT-2025).
+# members at N/A up to 0.5, and IGCC-2025 with HadCRUT-2025).
 EMPIRICALLY_TUNED_MAX_REPAIR_ROUNDS = 200
 
 
@@ -332,7 +332,7 @@ def remove_repeats(positions, axis_lengths, rng):
     ids = np.ravel_multi_index(positions, axis_lengths)
     # ... and how often each member appears in the sample, one count for
     # every member of the complete ensemble (sorting the sample once, in
-    # np.unique): (M,)
+    # np.unique): (A,)
     used_ids, first_columns, uses = np.unique(
         ids, return_index=True, return_counts=True)
     times_drawn = np.zeros(n_complete, dtype=np.uint8)
@@ -427,13 +427,13 @@ def latin(axis_lengths, ensemble_size, rng, replace=False, report=None):
         how many rounds and how long; or None to say nothing
     Returns the member index, (p, e, o, c), four (N,) arrays
 
-    In plain words, with M members in the complete ensemble:
-      1. Take whole copies of the complete ensemble while N allows: ⌊N / M⌋
+    In plain words, with A members in the complete ensemble:
+      1. Take whole copies of the complete ensemble while N allows: ⌊N / A⌋
          of them, usually none.
-      2. Draw the rest, R = N mod M members, without repeats:
+      2. Draw the rest, R = N mod A members, without repeats:
          - if R is no more than half the complete ensemble, draw the R
            members to include;
-         - if it is more than half, draw the M − R members to leave out,
+         - if it is more than half, draw the A − R members to leave out,
            and take every other member, which is quicker (fewer members to
            draw) and needs no new method (see below).
       3. Draw those members so: for each source on its own, deal out its
@@ -458,13 +458,13 @@ def latin(axis_lengths, ensemble_size, rng, replace=False, report=None):
       the error in the mean was ~3× smaller than Monte Carlo's at the same
       N.
     - Drawing without repeats lowers the variance left after the balancing
-      by the share of the complete ensemble drawn, 1 − N/M: ~0.1% at
+      by the share of the complete ensemble drawn, 1 − N/A: ~0.1% at
       N = 1e6, ~1% at 1e7 and ~12% at 1e8 of the 790 million members of
-      IGCC-2025 with HadCRUT-2025, and all of it at N = M, where the
+      IGCC-2025 with HadCRUT-2025, and all of it at N = A, where the
       sample *is* the complete ensemble (the same as the `all` design).
       Paired at random alone, the sources would repeat ~0.06% of members
       at 1e6 and ~6% at 1e8.
-    - Leaving out M − R members gives the same kind of sample as drawing R:
+    - Leaving out A − R members gives the same kind of sample as drawing R:
       the complete ensemble uses every member of each source equally
       often, so taking away a balanced set leaves a balanced set, without
       repeats.
@@ -518,7 +518,7 @@ def latin(axis_lengths, ensemble_size, rng, replace=False, report=None):
                f'({time.perf_counter() - swaps_start:.1f} s)')
 
     # 2, again. If those were the members to leave out, take every other
-    # member instead: flag the ones left out, among all M, then list the
+    # member instead: flag the ones left out, among all A, then list the
     # members not flagged, as positions along each axis: (axes, n_rest)
     if leave_out:
         is_left_out = np.zeros(n_complete, dtype=bool)
@@ -585,7 +585,7 @@ def describe_coverage(member_index, axis_lengths):
     n_members = len(member_index[0])
     n_complete = int(np.prod(axis_lengths, dtype=np.int64))
     # The tally: how many times each member of the complete ensemble is
-    # drawn, up to 2 (all that matters here): (M,)
+    # drawn, up to 2 (all that matters here): (A,)
     times_drawn = np.zeros(n_complete, dtype=np.uint8)
     n_different, n_drawn_more_than_once = 0, 0
 

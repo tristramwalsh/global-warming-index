@@ -1,7 +1,7 @@
 """The historical-only figures drawn by combine_results_iterations.py:
-historical-only timeseries and headlines, 20-year running means (first
-drawn for Thorne et al.), constrained warming, and the contributions to each
-year's change.
+historical-only timeseries for each warming definition, and the
+definitions compared, 20-year running means (first drawn for Thorne et
+al.), constrained warming, and the contributions to each year's change.
 """
 import numpy as np
 import matplotlib.pyplot as plt
@@ -17,18 +17,18 @@ def figure_historical_only_timeseries(
         scen, ens, reg_vars,
         results_dfs, obs_dfs,
         plot_path, params):
-    """Plot historical-only timeseries for each headline."""
+    """Plot historical-only timeseries for each definition."""
 
     print('      Plotting historical-only timeseries')
 
-    for headline in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'].keys():
+    for definition in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY']:
         # Levels only: these figures plot warming against the observations;
         # the historical-only rates are written, but not drawn here
-        if headline == 'RATES':
+        if definition == 'RATES':
             continue
-        print('        Plotting:', headline)
+        print('        Plotting:', definition)
         plot_vars = results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'][
-            headline].columns.get_level_values(0).unique().to_list()
+            definition].columns.get_level_values(0).unique().to_list()
 
         # Define major variables (for plumes)
         plume_vars = [v for v in plot_vars
@@ -46,7 +46,7 @@ def figure_historical_only_timeseries(
 
         gr.gwi_timeseries(
             ax, obs_dfs[scen][ens]['timeseries'], None,
-            results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'][headline],
+            results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'][definition],
             plot_vars, params['colours'],
             sigmas=['5', '95', '50'],
             hatch=None, linestyle=var_linestyles,
@@ -78,13 +78,13 @@ def figure_historical_only_timeseries(
 
         if legend_loc == 'center right':
             plt.subplots_adjust(right=0.8)
-        fig.suptitle(f'Historical-only {headline}')
+        fig.suptitle(f'Historical-only {definition}')
 
         gr.add_configuration_text(fig, scen, ens, reg_vars)
 
         gr.save_and_close_figure(
             fig, plot_path,
-            f'Historical_only_{headline}_' +
+            f'Historical_only_{definition}_' +
             f'{scen}_{ens}_{reg_vars}_' +
             f"{params['min_range']}_to_{params['max_range']}.png")
 
@@ -141,13 +141,14 @@ def figure_historical_vs_full_timeseries(
         f"{params['min_range']}_to_{params['max_range']}.png")
 
 
-def figure_headlines_comparison(
+def figure_definitions_comparison(
         scen, ens, reg_vars,
         results_dfs, obs_dfs,
         plot_path, params):
-    """Plot comparison of all headlines datasets."""
+    """Plot every definition's historical-only and full-information
+    timeseries together."""
 
-    print('      Plotting historical-only and full-information headlines:',
+    print('      Plotting historical-only and full-information definitions:',
           scen, ens, reg_vars)
 
     fig = plt.figure(figsize=(20, 10))
@@ -178,11 +179,10 @@ def figure_headlines_comparison(
     # 20-year Obs running mean (i.e. the data plotted in the ax2 subplot).
     resid_stats = []
 
-    # for headline in headlines:
-    for headline in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'].keys():
+    for definition in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY']:
         # Levels only: these figures plot warming against the observations;
         # the historical-only rates are written, but not drawn here
-        if headline == 'RATES':
+        if definition == 'RATES':
             continue
         unwanted_vars = ['GHG', 'OHF', 'Res']
         # Filtered in the results' own column order: a set difference would
@@ -191,45 +191,45 @@ def figure_headlines_comparison(
             v for v in params['plot_vars'] if v not in unwanted_vars]
         for vv in plot_vars_main:
             # Determine line style
-            ls = plot_style.HEADLINE_LINE_STYLE.get(vv)
+            ls = plot_style.VARIABLE_LINE_STYLES.get(vv)
             if ls is None:
                 # Try to get style from parent
                 parent = params['scaling_map'].get(vv)
-                ls = plot_style.HEADLINE_LINE_STYLE.get(parent, 'solid')
+                ls = plot_style.VARIABLE_LINE_STYLES.get(parent, 'solid')
 
             # Plot the historical only timeseries
             ax1.plot(results_dfs[scen][ens][reg_vars][
-                        'HISTORICAL-ONLY'][headline].index,
+                        'HISTORICAL-ONLY'][definition].index,
                      results_dfs[scen][ens][reg_vars][
-                         'HISTORICAL-ONLY'][headline].loc[:, (vv, '50')],
-                     label=f'{headline}-{vv}',
+                         'HISTORICAL-ONLY'][definition].loc[:, (vv, '50')],
+                     label=f'{definition}-{vv}',
                      linestyle=ls,
-                     color=plot_style.HEADLINE_COLOURS[headline]
+                     color=plot_style.DEFINITION_COLOURS[definition]
                      )
             if vv != 'Nat':
-                df_hist_headline = results_dfs[scen][ens][reg_vars][
-                    'HISTORICAL-ONLY'][headline]
-                resid = (df_hist_headline.loc[:, (vv, '50')]
+                df_hist = results_dfs[scen][ens][reg_vars][
+                    'HISTORICAL-ONLY'][definition]
+                resid = (df_hist.loc[:, (vv, '50')]
                          - df_temp_Obs_20yr)
                 ax2.plot(
                     resid,
-                    label=f'{headline}-{vv}',
+                    label=f'{definition}-{vv}',
                     linestyle=ls,
-                    color=plot_style.HEADLINE_COLOURS[headline]
+                    color=plot_style.DEFINITION_COLOURS[definition]
                 )
-                # Score the residual against the headline's own uncertainty,
+                # Score the residual against the definition's own uncertainty,
                 # with sigma inferred from the 5-95 percentile range.
                 resid = resid.dropna()
-                sigma = (df_hist_headline.loc[resid.index, (vv, '95')]
-                         - df_hist_headline.loc[resid.index, (vv, '5')]
+                sigma = (df_hist.loc[resid.index, (vv, '95')]
+                         - df_hist.loc[resid.index, (vv, '5')]
                          ) / (2 * 1.645)
                 loglik = -0.5 * np.sum(np.log(2 * np.pi * sigma ** 2)
                                        + (resid / sigma) ** 2)
                 resid_stats.append(
-                    (headline, vv, len(resid), resid.mean(), resid.std(),
+                    (definition, vv, len(resid), resid.mean(), resid.std(),
                      np.sqrt((resid ** 2).mean()), loglik))
 
-            # Calculate the full-information timeseries for the headlines
+            # Calculate the full-information timeseries for the definitions
 
             rolling_mean_map = {
                 'ANNUAL': {'window': 1, 'center': False},
@@ -240,22 +240,22 @@ def figure_headlines_comparison(
             df_fullinfo_defs = (
                 results_dfs[scen][ens][reg_vars][params['max_range']][
                     'timeseries'].loc[:, (vv, '50')].rolling(
-                        window=rolling_mean_map[headline]['window'],
-                        center=rolling_mean_map[headline]['center']
+                        window=rolling_mean_map[definition]['window'],
+                        center=rolling_mean_map[definition]['center']
                     ).mean()
             )
 
             ax3.plot(df_fullinfo_defs.index, df_fullinfo_defs,
-                     label=f'{headline}-{vv}',
+                     label=f'{definition}-{vv}',
                      linestyle=ls,
-                     color=plot_style.HEADLINE_COLOURS[headline]
+                     color=plot_style.DEFINITION_COLOURS[definition]
                      )
             if vv != 'Nat':
                 ax4.plot(
                     (df_fullinfo_defs - df_temp_Obs_20yr),
-                    label=f'{headline}-{vv}',
+                    label=f'{definition}-{vv}',
                     linestyle=ls,
-                    color=plot_style.HEADLINE_COLOURS[headline]
+                    color=plot_style.DEFINITION_COLOURS[definition]
                 )
 
     # Plotting 20-year running means on observations moved to the
@@ -287,10 +287,10 @@ def figure_headlines_comparison(
     # Report the ax2 residual statistics against the 20-year Obs running mean
     print(f'        Historical-only minus 20-year Obs running mean | '
           f'{scen} | {ens} | {reg_vars}')
-    print('          {:<8} {:<4} {:>4} {:>8} {:>8} {:>8} {:>10}'.format(
-        'Headline', 'Var', 'N', 'bias', 'std', 'rmse', 'loglik'))
+    print('          {:<10} {:<4} {:>4} {:>8} {:>8} {:>8} {:>10}'.format(
+        'Definition', 'Var', 'N', 'bias', 'std', 'rmse', 'loglik'))
     for row in sorted(resid_stats):
-        print('          {:<8} {:<4} {:>4d} {:>8.4f} {:>8.4f} {:>8.4f} '
+        print('          {:<10} {:<4} {:>4d} {:>8.4f} {:>8.4f} {:>8.4f} '
               '{:>10.2f}'.format(*row))
 
     ax2.set_ylabel(r'$\Delta$ vs 20-year obs, ⁰C')
@@ -304,7 +304,7 @@ def figure_headlines_comparison(
 
     gr.save_and_close_figure(
         fig, plot_path,
-        'Historical_and_full_headlines_' +
+        'Historical_and_full_definitions_' +
         f'{scen}_{ens}_{reg_vars}_' +
         f"{params['min_range']}_to_{params['max_range']}.png")
 
@@ -333,34 +333,33 @@ def figure_thorne_et_al(
         sigmas=['5', '95', '50']
         # hatch='\\', linestyle='dashed'
     )
-    # for headline in headlines:
     unwanted_vars = ['GHG', 'OHF', 'Res']
     # Filtered in the results' own column order: a set difference would come
     # back in an order that changes every time Python starts.
     plot_vars_main = [
         v for v in params['plot_vars'] if v not in unwanted_vars]
 
-    for headline in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY'].keys():
+    for definition in results_dfs[scen][ens][reg_vars]['HISTORICAL-ONLY']:
         # Levels only: these figures plot warming against the observations;
         # the historical-only rates are written, but not drawn here
-        if headline == 'RATES':
+        if definition == 'RATES':
             continue
         for vv in plot_vars_main:
             # Determine line style
-            ls = plot_style.HEADLINE_LINE_STYLE.get(vv)
+            ls = plot_style.VARIABLE_LINE_STYLES.get(vv)
             if ls is None:
                 # Try to get style from parent
                 parent = params['scaling_map'].get(vv)
-                ls = plot_style.HEADLINE_LINE_STYLE.get(parent, 'solid')
+                ls = plot_style.VARIABLE_LINE_STYLES.get(parent, 'solid')
 
             # Plot the historical only timeseries
             ax.plot(results_dfs[scen][ens][reg_vars][
-                        'HISTORICAL-ONLY'][headline].index,
+                        'HISTORICAL-ONLY'][definition].index,
                     results_dfs[scen][ens][reg_vars][
-                        'HISTORICAL-ONLY'][headline].loc[:, (vv, '50')],
-                    label=f'{headline}-{vv}',
+                        'HISTORICAL-ONLY'][definition].loc[:, (vv, '50')],
+                    label=f'{definition}-{vv}',
                     linestyle=ls,
-                    color=plot_style.HEADLINE_COLOURS[headline]
+                    color=plot_style.DEFINITION_COLOURS[definition]
                     )
     ax.plot(df_temp_Obs_20yr.index, df_temp_Obs_20yr,
             label='Obs 20-year running mean',
@@ -389,7 +388,7 @@ def figure_thorne_et_al(
 
     gr.save_and_close_figure(
         fig, plot_path,
-        'Historical_only_headlines_' +
+        'Historical_only_definitions_' +
         f'{scen}_{ens}_{reg_vars}_' +
         f"{params['min_range']}_to_{params['max_range']}.png")
 

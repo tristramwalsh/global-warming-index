@@ -309,7 +309,7 @@ def overarching_base_result_plotter(
 
                 # For the log: the SPM2 and waterfall figures each draw one
                 # bar plot per headline period (row) of each range's
-                # headlines, and these are the headline definitions they
+                # headlines, and these are the definitions they
                 # belong to.
                 headline_periods = [
                     period for r in valid_ranges_headlines
@@ -317,16 +317,16 @@ def overarching_base_result_plotter(
                         'headlines'].index
                     ]
                 n_headline_figures = len(headline_periods)
-                headline_names = list(dict.fromkeys(
-                    historical_only.map_headline_to_index(
-                        index_str=str(period), invert=True)
+                definition_names = list(dict.fromkeys(
+                    historical_only.map_definition_to_label(
+                        label=str(period), invert=True)
                     for period in headline_periods))
                 if valid_ranges_headlines:
                     ending = figure_selection.describe_ranges(
                         valid_ranges_headlines)
                     print('        Plotting SPM2 for GWI: '
                           f'{n_headline_figures} figure/s, 1 per headline '
-                          f'period ({", ".join(headline_names)}) of each '
+                          f'period ({", ".join(definition_names)}) of each '
                           'range, for '
                           f'{len(valid_ranges_headlines)} regressed range/s '
                           f'ending {ending}; in '
@@ -347,7 +347,7 @@ def overarching_base_result_plotter(
                         valid_ranges_headlines)
                     print('        Plotting Waterfall for GWI: '
                           f'{n_headline_figures} figure/s, 1 per headline '
-                          f'period ({", ".join(headline_names)}) of each '
+                          f'period ({", ".join(definition_names)}) of each '
                           'range, for '
                           f'{len(valid_ranges_headlines)} regressed range/s '
                           f'ending {ending}; in '
@@ -410,7 +410,7 @@ def overarching_historical_only_plotter(
                 )
 
                 # 3. Plot comparison of all headlines datasets
-                figures_historical.figure_headlines_comparison(
+                figures_historical.figure_definitions_comparison(
                     scen, ens, reg_vars,
                     results_dfs, obs_dfs,
                     plot_path, params

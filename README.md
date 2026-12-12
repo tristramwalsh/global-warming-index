@@ -486,7 +486,7 @@ The figures in `plots/<tag>/aggregated/` follow the same `ERF--…_GMT--…`/`EN
 
 And for each selection as a whole:
 - `Timeseries-animation_*.gif` = the timeseries figures as an animation across the regressed ranges
-- `Historical_only_<headline>_*`, `Historical_only_headlines_*`, `Historical_and_full_headlines_*`, `ANNUAL_Historical_vs_Full_timeseries_*` = the historical-only timeseries for each headline definition, compared with each other and with the full-information GWI
+- `Historical_only_<definition>_*`, `Historical_only_definitions_*`, `Historical_and_full_definitions_*`, `ANNUAL_Historical_vs_Full_timeseries_*` = the historical-only timeseries for each warming definition, compared with each other and with the full-information GWI
 - `Historical_delta_contributions_*` = the sources of the change in the GWI from each year to the next
 - `Projected_warming_in_<year>_*` = the projected warming constrained by the final regressed range
 
