@@ -1,39 +1,45 @@
 """The sampling sensitivity protocol, for combine_results_iterations.py: how
 far each sampling design's distribution is from the true one, the
-distribution of every member of the grid, as the ensemble size grows.
+complete ensemble's (every combination of the sources' members), as the
+ensemble size grows.
 
+The following docstring examples for values, years, and sampling, is based on
+the IGCC 2025 GWI scenario runs.
 
 WHY
 ---
-The attribution's distribution is, strictly, that of every member of the
-grid (FaIR parameter sets x ERF members x observed members x piControl
-segments: 28 x 1000 x 200 x 141, about 7.9e8 members). A run draws N of
-them (--ensemble-size, by a --sampling-design: mc, latin or cube), so its
+The attribution's distribution is, strictly, that of the complete
+ensemble, every combination of the sources' members (FaIR parameter sets x
+ERF members x observed members x piControl segments: 28 x 1000 x 200 x 141,
+A = about 7.9e8 members). A run draws N of
+them (--ensemble-size, by a --sampling-design: mc, latin, or cube), so its
 percentiles are estimates, each off from the true one by a random amount
 that shrinks as N grows. This protocol measures that error, for each design
 and size, so we can choose the design and N whose percentiles are close
 enough (e.g. 95% of runs within +/-0.005 K) to publish.
 
 It is the first of three stages, each with its own figures:
-    A. the parent run: how close N members get to every member (this
-       module, figures 1-4 in src/plotting/figures_sampling.py), measured
+    A. the parent run: how close N members get to the runs of every member
+       (this module, figures 1-4 in src/plotting/figures_sampling.py), measured
        against the `all` run;
-    B. the release: how well M chosen members represent the parent (the
+    B. the release: how well M chosen members represent the parent (N) (the
        fidelity table, gwi.release_fidelity; figure 5), measured against
        the parent;
     C. the first k of a release: how well a user's first k members do
        (figure 5a), measured against the parent.
+
 How the errors combine: at one percentile, the signed errors add exactly,
     Q_release - Q_truth = (Q_release - Q_parent) + (Q_parent - Q_truth).
 The sizes reported (|error|, its 95th percentile across seeds, W1) do not
 add exactly, but they are at most the sum (the triangle inequality), and
 independent noise adds in quadrature (RMS^2 = RMS_1^2 + RMS_2^2). So a
 release's error against the truth is at most its error against the parent
-plus the parent's own. Stage A makes the parent's small, so B and C need
-only the first.
+plus the parent's own error against the run using all members. The sampling in
+Stage A determines the sampling scale at which the parent's error (N -> all)
+is small, so B and C need only the first error (M -> N).
 
 
-TWO KINDS OF PERCENTILE (keep them apart)
+TWO KINDS OF PERCENTILE (keep them mentally apart)
 -----------------------------------------
 - A TEMPERATURE PERCENTILE, p, written Q(p): a value of the attribution's
   distribution, in K, e.g. Q(95) = the 95th percentile of Ant's warming in
@@ -43,7 +49,7 @@ TWO KINDS OF PERCENTILE (keep them apart)
 - A PERCENTILE OF THE ERROR, ACROSS SEEDS: a summary of how far the runs of
   one (design, N) land from the truth, in K. E.g. abs_error_95 = the 95th
   percentile, across the seeds, of |error| at one temperature percentile:
-  "of these seeds, 95% had their Q(p) within this of the true Q(p)".
+  "of these seeds, 95% had their Q(p) within this K of the true Q(p)".
   Always 95, whatever p is.
 So "abs_error_95 at percentile 5" reads: of the seeds of this design and
 size, 95% had their 5th temperature percentile within this many K of the
@@ -58,7 +64,18 @@ p, each variable and each definition's study year (e.g. 2025):
     error(p) = Q_run(p) - Q_reference(p)                      in K
 
 that is, the gap, at the same percentile level, between the run's value and
-the true one. At p = 50 it's the run's median less the true median. On a
+the true one. At p = 50 it's the run's median less the true median.
+
+What "true" means, here and throughout: the TRUE Q(p) is the complete
+ensemble's pth percentile, the value a run of every member gives. It
+belongs to the complete ensemble, not to any run, so it is the same for
+every design, N and seed. The REFERENCE, Q_reference, is what the code
+uses for it: the `all` run when the study has one (then exactly the true
+Q(p)); otherwise the mean of the runs at the largest N, a stand-in close
+to it (see WHY `all`). So "the truth" below means the true Q(p), and
+"the reference" the values it is computed from.
+
+On a
 Q-Q plot of the run against the reference, it's how far the curve sits
 above (+) or below (-) the 1:1 line at that level.
 
@@ -69,7 +86,7 @@ one array.
 
 WHY SEVERAL SEEDS OF EACH (design, N)
 -------------------------------------
-One run's error is a single random draw: at N = 1e4, one seed's Q(95) may
+One run's error is a single random draw: e.g. at N = 1e4, one seed's Q(95) may
 land 0.001 K from the truth and the next seed's 0.008 K. A single seed per
 size would draw a zigzag line that depends on luck. The question is "how
 big can the error of one run of this design and size be?", which is a
@@ -93,19 +110,80 @@ abs_error_95 as the check (the two disagree for a biased design, e.g.
 cube, which is itself worth seeing).
 
 
+HOW THE ERROR FALLS AS N GROWS (the law figure 1 fits)
+------------------------------------------------------
+The symbols, each with one meaning throughout this module:
+    N  the members a run draws (its --ensemble-size)
+    A  the members of the complete ensemble, every combination of the
+       sources' members (about 7.9e8; the `all` run's). (M is kept for a
+       release's members, as in stages B and C.)
+    Q(p)  the true pth percentile: the complete ensemble's (see THE
+       ERROR), the value every run's pth percentile estimates
+    c  a design's error at N = 1, in K (steps 1 and 4)
+In order, each step building on the last:
+1. Random draws (mc). The pth percentile of N members drawn at random is
+   off from the true Q(p) because, by chance, a few more or fewer than
+   p% of them fall below it. That share scatters like any average of
+   random draws, as 1/sqrt(N), and the percentile moves with it. So 95%
+   of mc runs are within
+       error = c / sqrt(N),
+   c being the error at N = 1: four times the members halve the error.
+   c depends on the variable and the percentile (it's larger in the
+   tails, where the members are spread out, so a few more or fewer below
+   Q(p) move the percentile further), so it is measured (step 4).
+2. Drawn with or without replacement. mc draws with replacement, so at
+   N = A it still has the error of A random draws. A design that draws
+   without replacement (latin) can't repeat a member, so its error
+   shrinks a little faster, by the finite-population correction,
+       error = c sqrt(1/N - 1/A),
+   reaching zero at N = A, where the sample is the complete ensemble.
+   Step 1 is this with A infinite. At the sizes studied (N <= 1e8,
+   A = 7.9e8) the correction matters only at the largest.
+3. Other designs. latin uses every member of each source equally often,
+   which removes the part of the scatter that comes from each source on
+   its own; what's left (the sources' interactions) still averages out
+   as 1/sqrt(N), so latin follows step 2's law with a smaller c. cube
+   reuses only N^1/4 different members of each source, so its error
+   falls far slower (about N^-1/8) and follows no such law.
+4. c, from the data. For mc and latin, c is fitted, not assumed: each
+   size studied gives an estimate, error / sqrt(1/N - 1/A), and their
+   geometric mean is the fit (a line of slope -1/2 on log-log axes; see
+   root_n_scale). The dots lying along the fitted line, at every size,
+   is the check that the design's error falls as the law says.
+5. Comparing two designs. With both errors falling as 1/sqrt(N), one
+   number compares them at every size: the ratio of their c's. mc's error
+   at the same N is c_mc / c_latin times latin's (↕ in figure 1), and the
+   members it needs for the same error are that ratio squared (↔).
+6. The members needed. A design reaches an error t at
+       N = 1 / ((t / c)^2 + 1 / A).
+   Each extra decimal place reported divides t by 10, so needs about 100
+   times the members.
+
+
+WHEN THE ERROR IS SMALL ENOUGH (the reporting tolerance)
+--------------------------------------------------------
+A value reported to d decimal places is stable when 95% of runs are
+within half its last digit, ½ x 10^-d K, of the truth: 1.96 x RMS <=
+0.005 K for reporting to 2 decimal places. That's the numerical
+tolerance of the GUM's Monte Carlo supplement (JCGM 101:2008, §7.9,
+https://doi.org/10.59161/JCGM101-2008); see reporting_tolerance for its
+steps and why half the digit.
+
 WHY `all` (ideally)
 -------------------
-`all` (--sampling-design=all) runs every member of the grid once, so its
-percentiles ARE the true ones, and it is the reference when it's present.
-- With it, the errors are real: they include any bias (e.g. cube's, which
-  reuses a few ERF members; or the small-N bias of the percentile estimate
-  itself), and the paper can say the errors are against the full grid.
-- Without it, the reference is the mean of the runs at the largest N
-  (pooled across designs, so each design weighs by its number of runs
-  there), the best estimate there is. The errors are then
-  relative: a bias common to every run can't be seen, and the largest N's
-  own errors are too small (they are part of their reference). Every
-  output says which reference it used.
+`all` (--sampling-design=all) runs every member of the complete ensemble
+once, so its percentiles ARE the true ones, based on the input
+ensembles. It is used
+as the reference when it's present.
+- With it, the errors are "real", i.e. not sampling artefacts: they include any
+  bias (e.g. cube's, which uses only a few ERF members; or the small-N bias of
+  the percentile estimate itself).
+- Without `all`, the reference is instead taken to be the mean of the runs at
+  the largest N (pooled across designs, so each design weighs by its number of
+  runs there), as this is the best estimate there is based on the available
+  runs. The errors are then relative: a bias common to every run can't be seen,
+  and the largest N's own errors are too small (they are part of their
+  reference). Every output says which reference it used.
 - The spread across seeds needs no reference at all (it's the scatter of
   the runs about their own mean), so the noise is right either way.
 - `all` writes quantiles only (its members would be about 25 GB a year),
@@ -182,7 +260,8 @@ import src.postprocessing.results_layout as results_layout
 import src.outputs.summaries as summaries
 
 
-# The design whose run is the exact answer: every member of the grid
+# The design whose run is the exact answer: every member of the complete
+# ensemble
 REFERENCE_DESIGN = 'all'
 
 # The percentiles the CSV gives the statistics at: the headline ones, those
@@ -192,34 +271,108 @@ HEADLINE_PERCENTILES = (5, 17, 50, 83, 95)
 # The start of a quantile file's name (see OUTPUT NAMES in results_layout)
 QUANTILE_FILE_START = 'GWI_timeseries-quantiles_'
 
-# The tolerances a design and size are judged on, in K, derived from the
-# step the headline values are reported to (summaries.HEADLINE_ROUNDING,
-# 0.01 K), because what matters is whether sampling can change a published,
-# rounded value.
-#
-# Why a fraction of the rounding step: if a run's error is e, the rounded
-# value changes only when a rounding boundary lies between the true value
-# and the run's, which (the true value being anywhere within its step)
-# happens with probability |e| / HEADLINE_ROUNDING. So:
-#   - a run whose error is at the tolerance changes the rounded headline
-#     with probability TOLERANCE / HEADLINE_ROUNDING;
-#   - a typical run does so less often: for unbiased, near-normal errors
-#     whose 95th percentile across seeds is at the tolerance, the mean
-#     |error| is about 0.41 x the tolerance (sqrt(2/pi) / 1.96), so the
-#     chance is about 0.41 x TOLERANCE / HEADLINE_ROUNDING.
-# TOLERANCE, half the step (0.005 K), the criterion: a run at the tolerance
-# changes the rounded value half the time, a typical run about 1 time in 5.
-TOLERANCE = summaries.HEADLINE_ROUNDING / 2
-# TOLERANCE_STRICT, a fifth of the step (0.002 K), a stricter guide drawn
-# beside it: a run at it changes the rounded value 1 time in 5, a typical
-# run about 1 time in 12. Meeting it takes about (5/2)^2 = 6 times the
-# members of TOLERANCE, for errors that shrink like 1/sqrt(N).
-TOLERANCE_STRICT = summaries.HEADLINE_ROUNDING / 5
+# The decimal places a value might be reported to, each with its own
+# tolerance (see reporting_tolerance), drawn as a line on every error axis
+# of the sampling figures: 0 (whole K) to 5 (0.00001 K)
+REPORTED_DECIMALS = range(6)
+
+# The decimal places the headline values are reported to: 2, from the step
+# they're rounded to (summaries.HEADLINE_ROUNDING, 0.01 K)
+HEADLINE_DECIMALS = round(-np.log10(summaries.HEADLINE_ROUNDING))
+
+
+def reporting_tolerance(decimals):
+    """The error a value reported to a number of decimal places can bear
+    and still be stable: half its last digit, in K.
+
+    decimals: the decimal places reported, e.g. 2 for 1.36 K
+    Returns ½ × 10^-decimals, e.g. 0.005 K for 2.
+
+    WHERE IT COMES FROM: the numerical tolerance of the Monte Carlo
+    supplement to the Guide to the Expression of Uncertainty in
+    Measurement (JCGM 101:2008, https://doi.org/10.59161/JCGM101-2008,
+    pp. 31-32):
+    1. write the value as c x 10^l, c holding the digits reported
+       (§7.9.2): 1.36 K is 136 x 10^-2, so l = -2;
+    2. its tolerance is half that last digit, δ = ½ x 10^l (eq. 18):
+       0.005 K;
+    3. a Monte Carlo result is stable once twice its standard deviation
+       is within δ (§7.9.1; §7.9.4 step k), the 2 being a 95% coverage
+       for normal errors (note 6). The rule covers a coverage interval's
+       endpoints too (§7.9.3), which are percentiles, as ours are.
+    Here twice the standard deviation is 1.96 x RMS of the error across
+    the seeds, against the exact answer: so a design and size are stable
+    for the headlines' 2 decimal places once 1.96 x RMS <= 0.005 K. RMS
+    includes any bias, so this is a little stricter than the supplement's
+    scatter alone.
+
+    WHY HALF THE DIGIT: a run whose error is e changes the rounded value
+    only when a rounding boundary lies between the true value and the
+    run's, which (the true value being anywhere within its step) happens
+    with probability |e| / step. A run at half the digit changes it half
+    the time; a typical run of a design whose 1.96 x RMS is at it (mean
+    |error| about 0.41 x that, sqrt(2/pi) / 1.96, for unbiased, normal
+    errors) about 1 time in 5. Each further place takes 100 times the
+    members, for errors that shrink like 1/sqrt(N).
+    """
+    return 0.5 * 10.0 ** -decimals
+
+
+def root_n_scale(n_members, error, population=np.inf):
+    """The one number that sets a design's error at every size, for a
+    design whose error falls as 1/sqrt(N): its error at N = 1 (c, below).
+
+    n_members:
+        the sizes studied, N, (sizes,)
+    error:
+        the design's error at each, e.g. 1.96 x RMS, in K, (sizes,)
+    population:
+        A, the members of the complete ensemble, for a design that draws
+        them without replacement (latin), whose error reaches zero at
+        N = A; infinite (the default) for one that draws with replacement
+        (mc), whose error at N = A is still that of A random draws
+    Returns c, in K: the fitted error is c sqrt(1/N - 1/A) at any N.
+
+    IN PLAIN WORDS (steps 2 and 4 of HOW THE ERROR FALLS AS N GROWS, in
+    the module's docstring):
+    1. A design whose members are drawn at random has an error that
+       shrinks like 1/sqrt(N): four times the members halve it. Drawn
+       without replacement, from a complete ensemble of A, it shrinks a
+       little faster, as sqrt(1/N - 1/A) (the finite-population
+       correction), and is zero at N = A, the complete ensemble itself.
+    2. So error / sqrt(1/N - 1/A) should be the same number, c, at every
+       N. Each size gives an estimate of it; their geometric mean (the mean
+       of their logs) is the best fit of a line of that slope on log-log
+       axes, so no one size, nor a jump between two, sways it much.
+
+    WORKED EXAMPLE (Ant, the single year 2025, the 50th percentile, latin):
+    1.96 x RMS is 0.0032 K at N = 1000 and 0.0009 K at N = 10,000, giving
+    c = 0.0032 sqrt(1000) = 0.10 K and 0.0009 sqrt(10,000) = 0.09 K (A =
+    790 million barely matters at these sizes); over all its sizes, c =
+    twice latin's, and it needs 2.0² = 4 times latin's members for the same
+    error.
+
+    WHY: with c for two designs, their comparison is one number at every
+    size, and the members a design needs for a tolerance t follows, N = 1
+    / ((t / c)² + 1 / A).
+
+    COST: negligible.
+    """
+    # Each size's estimate of c, on a log scale: (sizes,)
+    n_members = np.asarray(n_members, dtype=float)
+    estimates = np.log(error) - 0.5 * np.log(1 / n_members - 1 / population)
+    # Their geometric mean
+    return float(np.exp(estimates.mean()))
+
 
 # The temperature percentiles the whole-distribution distance (W1) averages
 # over: the extreme levels (0 and 100, a run's lowest and highest member)
 # are left out, being far noisier than the rest and of no use to anyone
 W1_LEVELS = (0.5, 99.5)
+
+# The two-sided 95% point of the normal distribution: 95% of a normal
+# error lies within this many standard deviations of its mean
+NORMAL_95 = 1.96
 
 
 def read_samples(folder):

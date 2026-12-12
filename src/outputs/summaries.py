@@ -99,8 +99,8 @@ import src.method.attribution as attribution
 # Nothing here rounds: the CSVs and netCDF keep every digit, and the values
 # are rounded where they are written up. Kept as a value so anything that
 # depends on the reporting precision says so and reads it from one place:
-# the sampling-sensitivity tolerances (sampling_sensitivity.TOLERANCE) are
-# derived from it.
+# the sampling figures' headline decimal places
+# (sampling_sensitivity.HEADLINE_DECIMALS) are derived from it.
 HEADLINE_ROUNDING = 0.01
 
 
