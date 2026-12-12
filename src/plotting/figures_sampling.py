@@ -76,6 +76,8 @@ How the functions connect:
       draw_convergence_panel   one variable at one temperature percentile
       write_comparison         mc against latin, from the fits
       size_label               an ensemble size, as a label
+    figure_error_profiles    figure 2
+      draw_seeds_panel         one design and size, each seed and the bias
     figure_error_by_percentile  figure 3
       draw_profile_panel       one design and variable, a line per size
       size_colours             a design's colour, pale to full, per size
@@ -125,7 +127,7 @@ SHOWN_DEFINITION = 'ANNUAL'
 # shows
 HEADLINE_TOLERANCE = sampling_sensitivity.reporting_tolerance(
     sampling_sensitivity.HEADLINE_DECIMALS)
-# What figure 0 shows: the anthropogenic warming
+# What figures 0 and 2 show: the anthropogenic warming
 GUIDE_VARIABLE = 'Ant'
 # ... and the temperature percentile its panels (a) and (c) pick out: the
 # upper end of the very likely range, where the error is larger than at
@@ -201,6 +203,13 @@ SIZE_RAMP_PALEST = 0.25
 #   ... and the span of temperature percentiles its gain is averaged over,
 #   the very likely range, as the tails beyond are noisy
 GAIN_SPAN = (5, 95)
+#   ... in figure 2, each seed a thin line in its design's colour, this
+#   transparent, under their mean, the bias, in the full colour
+SEED_ALPHA = 0.4
+#   ... and the sizes it shows of each design: every second one it ran,
+#   smallest first (latin and mc, run at 1, 3, 10, 30 ... thousand, show
+#   the powers of ten)
+PROFILE_STEP = 2
 # - guides that are neither data nor statistics (the zoom's frame, the
 #   marked percentiles, the reporting tolerances): a thin mid-grey
 GUIDE_COLOUR = '#908caa'
@@ -253,7 +262,7 @@ def draw_seed_dot(ax, x, y, style):
                edgecolors='white', linewidths=1, zorder=5)
 
 
-def draw_reporting_lines(ax, named=False):
+def draw_reporting_lines(ax, named=False, marked=True):
     """Draw the reporting tolerances on an axes whose y-axis is an error,
     once its limits are set, the same way in every sampling figure: for
     each number of decimal places a value might be reported to
@@ -267,6 +276,9 @@ def draw_reporting_lines(ax, named=False):
     named: True to name each line in view (e.g. '2 dp') just outside the
         axes' right edge, level with it; figure 1 names them in its last
         column
+    marked: True to mark the axis at the tolerances (and zero) and nothing
+        else; False to leave matplotlib's marks (figure 2, whose panels
+        each have their own scale)
 
     An error under the line for d places is small enough to report to d
     places. On figure 1 the axes read as a map: the N at which a design's
@@ -294,11 +306,12 @@ def draw_reporting_lines(ax, named=False):
                     va='center', **NOTE)
         marks += here
     # The marks, written in full; the limits kept (marks can stretch them)
-    marks = sorted(marks)
-    ax.set_yticks(marks, [f'{mark:f}'.rstrip('0').rstrip('.') or '0'
-                          for mark in marks])
-    ax.yaxis.set_minor_locator(NullLocator())
-    ax.set_ylim(low, high)
+    if marked:
+        marks = sorted(marks)
+        ax.set_yticks(marks, [f'{mark:f}'.rstrip('0').rstrip('.') or '0'
+                              for mark in marks])
+        ax.yaxis.set_minor_locator(NullLocator())
+        ax.set_ylim(low, high)
     # No gridlines: the tolerances' are the only horizontal lines
     ax.grid(False)
 
@@ -543,19 +556,22 @@ def guide_data(study):
     )
 
 
-def draw_marked_percentiles(axes, named_on):
+def draw_marked_percentiles(axes, named_on=None):
     """The marked temperature percentiles (MARKED_PERCENTILES):
     thin dotted guides through each axes, named once, above one of them.
 
     axes: the axes whose x-axis is the temperature percentile
-    named_on: the axes to name them above (the top one)
+    named_on: the axes to name them above (the top one), or None to
+        leave them unnamed (figure 2, whose summary names them)
     """
     for level in MARKED_PERCENTILES:
         # The guide through every axes
         for ax in axes:
             ax.axvline(level, color=GUIDE_COLOUR, lw=GUIDE_WIDTH, ls=':',
                        zorder=1)
-        # Its name, just above the top axes
+        # Its name, just above the top axes, if asked
+        if named_on is None:
+            continue
         named_on.text(level, 1.01, f'{level}th',
                       transform=named_on.get_xaxis_transform(),
                       ha='center', va='bottom', **NOTE)
@@ -1046,11 +1062,12 @@ def draw_convergence_panel(ax, statistics, line_sizes, population):
     scales = {}
     for design in dict.fromkeys(statistics['design'].values):
         # The design's groups, smallest N first: along group
-        mine = statistics.isel(group=(statistics['design'] == design).values)
-        mine = mine.sortby(mine['n_members'])
+        is_design = (statistics['design'] == design).values
+        design_groups = statistics.isel(group=is_design)
+        design_groups = design_groups.sortby(design_groups['n_members'])
         # Its sizes, and its 1.96 x RMS at each: (sizes,) each
-        sizes = mine['n_members'].values
-        error = NORMAL_95 * mine['rms'].values
+        sizes = design_groups['n_members'].values
+        error = NORMAL_95 * design_groups['rms'].values
         colour = DESIGN_COLOURS.get(design, GUIDE_COLOUR)
         # A dot at each size studied
         ax.plot(sizes, error, color=colour, ls='none', marker='o', ms=4.5,
@@ -1262,6 +1279,159 @@ def figure_convergence(study, inputs, ensemble, variables, years):
                                 variables, years)
 
 
+def draw_seeds_panel(ax, errors, colour):
+    """One panel of figure 2: each seed's error at every temperature
+    percentile, thin and transparent, and their mean (the bias), in full,
+    over zero error, the truth.
+
+    ax: the axes
+    errors: one design and size's runs' errors, in K, (run, percentile)
+    colour: the design's colour
+    """
+    levels = errors['percentile'].values
+    # The truth
+    draw_truth_line(ax)
+    # Each seed's curve, thin and transparent
+    for seed_errors in errors.values:
+        ax.plot(levels, seed_errors, color=colour, alpha=SEED_ALPHA, lw=0.8,
+                zorder=3)
+    # Their mean, the bias, in full
+    ax.plot(levels, errors.mean('run').values, color=colour,
+            lw=STATISTIC_WIDTH, zorder=4)
+
+
+def figure_error_profiles(study, inputs, ensemble, variables, years):
+    """Figure 2: each seed's error at every temperature percentile, for
+    each design and size, so the bias (the seeds' mean) can be told from
+    the noise (their scatter about it), and the tails seen to settle last.
+
+    study:
+        one configuration's study (see sampling_sensitivity.folder_study)
+    inputs, ensemble, variables, years:
+        the configuration's labels (see figure_reading_guide)
+    Returns the saved figure's path.
+
+    WHEN IT'S DRAWN: for every size study, like figures 0, 1 and 3, with
+    the same groups (see compared_statistics). It needs several seeds per
+    (design, N), and `all` to show a bias against the truth (with a
+    relative reference, a bias every run shares can't be seen).
+
+    WHAT IT SHOWS: GUIDE_VARIABLE (Ant) in SHOWN_DEFINITION (the single
+    year's value) at its study year.
+        Rows: one per design, named on the left in its colour.
+        Panels along a row: every PROFILE_STEP-th size the design ran,
+            smallest first, each titled with its N (the designs' sizes
+            differ: cube's are k^4).
+        x: the temperature percentile, p, from 0.5 to 99.5, as figure 3.
+        y: the signed error, Q_run(p) - Q_reference(p), in K, linear,
+           each panel from -1.1 to +1.1 times its largest |error| (the
+           errors shrink 100-fold across a row), with the reporting
+           tolerances in view as thin grey lines.
+        Thin, transparent, in the design's colour: each seed's error
+        (figure 0 (b)'s grey curves); full: their mean, the bias. The dark
+        line: zero error, the truth. The dotted verticals: the 5th, 50th
+        and 95th.
+    ITS POINT: where the mean sits off zero, the design is biased (cube,
+    from its few members of each source); where the seeds scatter evenly
+    about zero, the error is noise, which more members shrink. The seeds
+    fan out at the tails at every size: the tails settle last.
+    """
+    # What is compared, and the definition and variable shown
+    statistics, left_out = compared_statistics(study)
+    definition, year = shown_definition(study)
+    variable = (GUIDE_VARIABLE if GUIDE_VARIABLE in statistics[
+        'output_variable'].values else statistics['output_variable'][0])
+    designs = list(dict.fromkeys(statistics['design'].values))
+    # Each design's sizes shown, smallest first: {design: [N, ...]}
+    shown_sizes = {
+        design: sorted(set(statistics['n_members'].values[
+            statistics['design'].values == design]))[::PROFILE_STEP]
+        for design in designs}
+    n_columns = max(len(sizes) for sizes in shown_sizes.values())
+    # Every run's errors for that variable and definition, over the
+    # percentiles drawn: (run, percentile)
+    low, high = sampling_sensitivity.W1_LEVELS
+    errors = study.errors.sel(definition=definition, output_variable=variable,
+                              percentile=slice(low, high))
+    # The seeds per group, e.g. 5 (for the footer)
+    n_seeds = int(statistics['n_seeds'].min())
+
+    # A panel for each design (row) and size shown (column)
+    fig = plt.figure(figsize=(17, 2.6 * len(designs) + 4))
+    for row, design in enumerate(designs):
+        colour = DESIGN_COLOURS.get(design, GUIDE_COLOUR)
+        for column, size in enumerate(shown_sizes[design]):
+            ax = plt.subplot2grid((len(designs), n_columns), (row, column))
+            # This design and size's runs' errors: (run, percentile)
+            runs = errors.isel(run=((errors['design'] == design)
+                                    & (errors['n_members'] == size)).values)
+            draw_seeds_panel(ax, runs, colour)
+            # The y-axis: symmetric about zero, a little past the largest
+            # error; the reporting tolerances in view
+            largest = float(np.abs(runs.values).max())
+            ax.set_ylim(-1.1 * largest, 1.1 * largest)
+            ax.ticklabel_format(axis='y', style='plain', useOffset=False)
+            draw_reporting_lines(ax, marked=False)
+            # The x-axis: the temperature percentile, marked every 20,
+            # named under the last row
+            ax.set_xlim(0, 100)
+            ax.set_xticks(range(0, 101, 20))
+            draw_marked_percentiles([ax])
+            ax.set_title(f'N = {size_label(size)}', loc='left',
+                         fontsize='medium', fontweight='bold',
+                         color=TRUTH_COLOUR)
+            if row == len(designs) - 1:
+                ax.set_xlabel('Temperature percentile, p',
+                              fontweight='normal')
+            # The design, left of its row, in its colour
+            if column == 0:
+                ax.set_ylabel(design, fontsize='x-large', fontweight='bold',
+                              color=colour)
+    plt.subplots_adjust(left=0.08, right=0.985,
+                        top=1 - 2.2 / (2.6 * len(designs) + 4),
+                        bottom=1.7 / (2.6 * len(designs) + 4),
+                        hspace=0.35, wspace=0.3)
+    fig.text(0.015, 0.5, 'Error at that temperature percentile, '
+             'Q_run(p) - Q_ref(p) (K)', rotation=90, va='center',
+             fontweight='normal')
+
+    # The title, and a plain-words summary under it
+    left_note = (f' The largest N ({size_label(left_out)}) is the '
+                 'reference, so isn\'t shown.' if left_out else '')
+    add_header(
+        fig, 0.08,
+        'Bias against noise: each seed\'s error at every temperature '
+        'percentile',
+        f'{variable}, {definition}, {year}: {", ".join(designs)}, '
+        f'{n_seeds} or more seeds per size, against '
+        f'{study.reference_label}.{left_note}\n'
+        'Thin: each seed\'s error, its pth temperature percentile less the '
+        'reference\'s, as in figure 0 (b). Thick: their mean, the bias. '
+        'Dark: zero error, the truth.\nWhere the mean sits off zero, the '
+        'design is biased; where the seeds scatter about zero, the error is '
+        'noise, which more members shrink.\nEach panel has its own scale. '
+        'Grey lines: the reporting tolerances in view (½ × 10⁻ᵈ K). '
+        'Dotted: the 5th, 50th and 95th.')
+    # The key, under the panels, one row
+    first_colour = DESIGN_COLOURS.get(designs[0], GUIDE_COLOUR)
+    entries = [
+        (plt.Line2D([], [], color=first_colour, alpha=SEED_ALPHA, lw=0.8),
+         'Each seed (in its design\'s colour)'),
+        (plt.Line2D([], [], color=first_colour, lw=STATISTIC_WIDTH),
+         'Their mean, the bias'),
+        (plt.Line2D([], [], color=TRUTH_COLOUR, lw=TRUTH_WIDTH),
+         'Zero error, the truth'),
+        reporting_entry(),
+    ]
+    add_key(fig, entries, y=0.6 / (2.6 * len(designs) + 4),
+            ncol=len(entries))
+    # The configuration, at the foot
+    gr.add_configuration_text(fig, inputs, ensemble, variables, years,
+                              extra=f'{n_seeds} or more seeds per size')
+    return save_sampling_figure(fig, 'Error-Profiles', inputs, ensemble,
+                                variables, years)
+
+
 def size_colours(colour, n_sizes):
     """A design's colour for each of its sizes in figure 3, from pale (the
     smallest N) to the full colour (the largest), mixed with white.
@@ -1288,11 +1458,13 @@ def design_scales(statistics, design, population):
     Returns c at every percentile, in K, (percentile,).
     """
     # The design's groups: along group
-    mine = statistics.isel(group=(statistics['design'] == design).values)
+    is_design = (statistics['design'] == design).values
+    design_groups = statistics.isel(group=is_design)
     # Its sizes, and its 1.96 x RMS at each: (sizes,) and (sizes,
     # percentile)
-    sizes = mine['n_members'].values
-    error = NORMAL_95 * mine['rms'].transpose('group', 'percentile').values
+    sizes = design_groups['n_members'].values
+    error = NORMAL_95 * design_groups['rms'].transpose(
+        'group', 'percentile').values
     # One fit at each percentile
     return sampling_sensitivity.root_n_scale(
         sizes, error, fit_population(design, population))
@@ -1309,17 +1481,19 @@ def draw_profile_panel(ax, statistics, design):
     Returns its sizes, smallest first, (sizes,).
     """
     # The design's groups, smallest N first: along group
-    mine = statistics.isel(group=(statistics['design'] == design).values)
-    mine = mine.sortby(mine['n_members'])
+    is_design = (statistics['design'] == design).values
+    design_groups = statistics.isel(group=is_design)
+    design_groups = design_groups.sortby(design_groups['n_members'])
     # Each size's colour, pale to full: (sizes, 3)
     colours = size_colours(DESIGN_COLOURS.get(design, GUIDE_COLOUR),
-                           mine.sizes['group'])
-    levels = mine['percentile'].values
+                           design_groups.sizes['group'])
+    levels = design_groups['percentile'].values
     # A line for each size, the largest on top
     for index, colour in enumerate(colours):
-        ax.plot(levels, NORMAL_95 * mine['rms'].isel(group=index).values,
-                color=colour, lw=1, zorder=3 + index / len(colours))
-    return mine['n_members'].values
+        error = NORMAL_95 * design_groups['rms'].isel(group=index).values
+        ax.plot(levels, error, color=colour, lw=1,
+                zorder=3 + index / len(colours))
+    return design_groups['n_members'].values
 
 
 def draw_gain_panel(ax, statistics, population, colour):
@@ -1599,6 +1773,10 @@ def draw_sampling_figures(studies):
         # Figure 1: how fast each design's error falls
         path = figure_convergence(study, inputs, ensemble, variables, years)
         print(f'  Figure 1, convergence: {path}')
+        # Figure 2: bias against noise, each seed's error
+        path = figure_error_profiles(study, inputs, ensemble, variables,
+                                     years)
+        print(f'  Figure 2, error profiles: {path}')
         # Figure 3: where in the distribution the error lives
         path = figure_error_by_percentile(study, inputs, ensemble,
                                           variables, years)
