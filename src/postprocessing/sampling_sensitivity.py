@@ -325,13 +325,16 @@ def root_n_scale(n_members, error, population=np.inf):
     n_members:
         the sizes studied, N, (sizes,)
     error:
-        the design's error at each, e.g. 1.96 x RMS, in K, (sizes,)
+        the design's error at each, e.g. 1.96 x RMS, in K: (sizes,), or
+        (sizes, ...) for a fit at each of the rest (e.g. every temperature
+        percentile, as figure 3 fits)
     population:
         A, the members of the complete ensemble, for a design that draws
         them without replacement (latin), whose error reaches zero at
         N = A; infinite (the default) for one that draws with replacement
         (mc), whose error at N = A is still that of A random draws
-    Returns c, in K: the fitted error is c sqrt(1/N - 1/A) at any N.
+    Returns c, in K, (...) (a single number for errors (sizes,)): the
+    fitted error is c sqrt(1/N - 1/A) at any N.
 
     IN PLAIN WORDS (steps 2 and 4 of HOW THE ERROR FALLS AS N GROWS, in
     the module's docstring):
@@ -358,11 +361,17 @@ def root_n_scale(n_members, error, population=np.inf):
 
     COST: negligible.
     """
-    # Each size's estimate of c, on a log scale: (sizes,)
+    # The sizes, and the errors: (sizes,) and (sizes, ...)
     n_members = np.asarray(n_members, dtype=float)
-    estimates = np.log(error) - 0.5 * np.log(1 / n_members - 1 / population)
-    # Their geometric mean
-    return float(np.exp(estimates.mean()))
+    error = np.asarray(error, dtype=float)
+    # The finite-population factor at each size, lined up with the
+    # errors' first axis: (sizes, 1, ...)
+    factor = (1 / n_members - 1 / population).reshape(
+        (-1,) + (1,) * (error.ndim - 1))
+    # Each size's estimate of c, on a log scale: (sizes, ...)
+    estimates = np.log(error) - 0.5 * np.log(factor)
+    # Their geometric mean, across the sizes: (...)
+    return np.exp(estimates.mean(axis=0))
 
 
 # The temperature percentiles the whole-distribution distance (W1) averages
