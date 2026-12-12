@@ -668,6 +668,7 @@ def draw_error_panel(ax, guide, styles):
     # Its error at the guide percentile, the one from (a)
     error = float(guide.at_guide[0])
     draw_seed_dot(ax, GUIDE_PERCENTILE, error, styles[0])
+    ax.set_xlim(0, 100)
     ax.set_xlabel('Temperature percentile, p')
     ax.set_ylabel('Error at that percentile, Q_run(p) - Q_ref(p) (K)')
     ax.set_title('(b) Its error at every temperature percentile '
@@ -688,7 +689,7 @@ def draw_slice_panel(ax, guide, styles):
     each column's definition beneath it and each statistic's value (its
     result) just above its mark.
 
-    ax: the axes (sharing (b)'s error axis)
+    ax: the axes (its y-limits are set by the caller, as (b)'s)
     guide: the GuideData
     styles: seed_styles' list
     Returns the picked-out run's dot, (ax, (x, y)), for the link from (b).
@@ -745,8 +746,6 @@ def draw_slice_panel(ax, guide, styles):
          '±1.96 × RMS'],
         fontweight='normal', fontsize='small')
     ax.tick_params(axis='x', length=0)
-    # Its own error labels (sharing (b)'s axis hides them by default)
-    ax.tick_params(axis='y', labelleft=True)
     ax.set_xlim(-0.6, 3.6)
     ax.set_ylabel(f'Error at p = {GUIDE_PERCENTILE} (K)')
     ax.set_title(f'(c) The slice of (b) at p = {GUIDE_PERCENTILE}: every '
@@ -831,9 +830,9 @@ def figure_reading_guide(study, inputs, ensemble, variables, years):
     (latin at its smallest N, if there; see guide_group), with one of its
     seeds (the first) picked out in its variable's colour. The key under
     the panels gives the visual language (see the module's docstring).
-    LAYOUT: (a) above (b), sharing the temperature-percentile axis, with
-    the 5th, 50th and 95th marked through both; (c) beside (a), on (b)'s
-    error axis, as the slice of (b) at p = 95; (d) beside (b), as the area
+    LAYOUT: (a) above (b), on the same temperature-percentile axis, with
+    the 5th, 50th and 95th marked through both; (c) beside (a), on the
+    same error axis as (b), as the slice of (b) at p = 95; (d) beside (b), as the area
     shaded in (b). Red dotted lines follow the picked-out run: its error at
     p = 95 from the arrow in (a)'s inset to its dot in (b) and on to its
     dot in (c); its shaded area in (b) to its bar in (d).
@@ -901,17 +900,16 @@ def figure_reading_guide(study, inputs, ensemble, variables, years):
     run_colour = plot_style.VAR_COLOURS.get(guide.variable, STATISTIC_COLOUR)
     styles = seed_styles(run_colour, len(guide.seeds))
 
-    # The panels: (a) above (b), sharing the temperature-percentile axis;
-    # (c) beside (a), sharing (b)'s error axis; (d) beside (b). Room above
-    # for the title and the summary, and below for the key and the footer
+    # The panels, on a grid 7 columns wide: (a) above (b), 4 columns
+    # wide; (c) beside (a) and (d) beside (b), 3 wide. Room above for the
+    # title and the summary, and below for the key and the footer
     fig = plt.figure(figsize=(15, 13))
-    grid = fig.add_gridspec(2, 2, width_ratios=[2.2, 1.5], left=0.07,
-                            right=0.97, top=0.845, bottom=0.14, hspace=0.38,
-                            wspace=0.18)
-    ax_a = fig.add_subplot(grid[0, 0])
-    ax_b = fig.add_subplot(grid[1, 0], sharex=ax_a)
-    ax_c = fig.add_subplot(grid[0, 1], sharey=ax_b)
-    ax_d = fig.add_subplot(grid[1, 1])
+    plt.subplots_adjust(left=0.07, right=0.97, top=0.845, bottom=0.14,
+                        hspace=0.38, wspace=1.15)
+    ax_a = plt.subplot2grid((2, 7), (0, 0), colspan=4)
+    ax_b = plt.subplot2grid((2, 7), (1, 0), colspan=4)
+    ax_c = plt.subplot2grid((2, 7), (0, 4), colspan=3)
+    ax_d = plt.subplot2grid((2, 7), (1, 4), colspan=3)
 
     # The marked temperature percentiles, through (a) and (b)
     draw_marked_percentiles((ax_a, ax_b), named_on=ax_a)
@@ -929,6 +927,7 @@ def figure_reading_guide(study, inputs, ensemble, variables, years):
                            abs(guide.bias) + guide.spread,
                            guide.abs_error_95, NORMAL_95 * guide.rms))
     ax_b.set_ylim(-reach, reach)
+    ax_c.set_ylim(-reach, reach)
     # The reporting lines across both
     draw_reporting_lines(ax_b)
     draw_reporting_lines(ax_c)
