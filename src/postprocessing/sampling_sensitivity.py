@@ -237,6 +237,10 @@ How the functions connect:
     reference_quantiles              step 3
     error_statistics                 steps 4 and 5
     distribution_distance            each run's W1, for the figures
+    fitted_members_needed            the N a fitted design needs for an
+                                     error, from its c (root_n_scale)
+    members_needed                   ... and for any other design, read
+                                     off the sizes studied
     statistics_table                 the CSV's table, at the headline
                                      temperature percentiles
 
@@ -593,8 +597,8 @@ def error_statistics(quantiles, reference):
         statistics: Dataset with a group axis, one for each (design, N),
             labelled e.g. 'latin-10000', with design, n_members and n_seeds
             along it; variables bias, spread, rms and abs_error_95 (see
-            WHY SEVERAL SEEDS in the module's docstring), each (group, definition, output_variable,
-            percentile)
+            WHY SEVERAL SEEDS in the module's docstring), each (group,
+            definition, output_variable, percentile)
     """
     # Step 4: each run's error, at every level: (run, definition,
     # output_variable, percentile)
@@ -665,6 +669,86 @@ def distribution_distance(errors):
     # The mean |error| over them (the levels are evenly spaced, so the mean
     # is the area divided by the width): (run, definition, output_variable)
     return abs(within).mean('percentile')
+
+
+def fitted_members_needed(scale, tolerance, population=np.inf):
+    """The members a design whose error falls as 1/sqrt(N) needs for its
+    error to fall to a tolerance, from its fit (see root_n_scale).
+
+    scale: the design's c, in K, a number or an array (e.g. one at every
+        temperature percentile)
+    tolerance: the error to reach, in K, e.g. 0.0005 (see
+        reporting_tolerance)
+    population: A, as in root_n_scale: the complete ensemble's members for
+        a design drawn without replacement, infinite for one drawn with
+    Returns the N needed, like scale.
+
+    In plain words: the fit says the error at N is c sqrt(1/N - 1/A); set
+    that equal to the tolerance t and solve for N: N = 1 / ((t / c)² +
+    1 / A). E.g. c = 0.10 K, t = 0.0005 K, A = 7.9e8: (t / c)² = 2.5e-5,
+    so N = 1 / (2.5e-5 + 1.3e-9), about 40,000 (with replacement, 1 /
+    2.5e-5 = 40,000 exactly: A barely matters until N nears it).
+
+    WHY THE FIT, not the sizes either side (members_needed): it pools
+    every size studied, so c is known to a few per cent rather than each
+    size's error to ~16% (20 seeds), and the N to about 10% rather than
+    30%; it is the line drawn in figures 1 and 4 (a); and it gives an N
+    beyond the sizes studied, too (an extrapolation, to be marked so).
+    """
+    return 1 / ((tolerance / np.asarray(scale)) ** 2 + 1 / population)
+
+
+def members_needed(n_members, error, tolerance):
+    """The members a design needs for its error to fall to a tolerance,
+    read off the sizes studied: where the error first falls to it, between
+    the two sizes either side, on log-log axes.
+
+    n_members:
+        the sizes studied, N, smallest first, (sizes,)
+    error:
+        the design's error at each, e.g. 1.96 x RMS, in K, (sizes,)
+    tolerance:
+        the error to reach, in K, e.g. 0.005 (see reporting_tolerance)
+    Returns the N needed: 0 if the smallest size already meets it, inf if
+    no size does.
+
+    In plain words:
+    1. find the first size whose error is within the tolerance;
+    2. if it's the smallest, the design needs no more than that: 0;
+       if there is none, it needs more than the largest: inf;
+    3. otherwise draw a straight line, on log-log axes, from the size
+       before it to it, and read off the N where that line meets the
+       tolerance.
+    E.g. errors 0.008 K at N = 1,000 and 0.002 K at 10,000, tolerance
+    0.005 K: the line falls by log(4) over one decade, and reaches 0.005 K
+    after log(1.6) / log(4) = 0.34 of it, at N = 10^3.34, about 2,200.
+
+    WHEN: for a design with no fit (cube); a design whose error falls as
+    1/sqrt(N) uses its fit (fitted_members_needed), which is steadier.
+
+    WHY ON LOG-LOG AXES: whatever power of N an error falls as, it is a
+    straight line there, so the reading needs no law chosen. Its cost is
+    the noise of the errors themselves (with 20 seeds, 1.96 x RMS is known
+    to about 16%, so the N read off to about 30%).
+    """
+    # The sizes within the tolerance: a boolean along sizes
+    met = error <= tolerance
+    # None of them: more than the largest
+    if not met.any():
+        return np.inf
+    # The first of them
+    first = int(np.argmax(met))
+    # The smallest: no more than it
+    if first == 0:
+        return 0.0
+    # The straight line on log-log axes from the size before it, and where
+    # it meets the tolerance, as a share of the way between the two
+    log_sizes = np.log(n_members[first - 1:first + 1])
+    log_errors = np.log(error[first - 1:first + 1])
+    share = ((np.log(tolerance) - log_errors[0])
+             / (log_errors[1] - log_errors[0]))
+    return float(np.exp(log_sizes[0] + share * (log_sizes[1]
+                                                 - log_sizes[0])))
 
 
 def statistics_table(statistics, years, reference_label):
