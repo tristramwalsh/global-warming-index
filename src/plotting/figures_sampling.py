@@ -81,7 +81,8 @@ How the functions connect:
     figure_error_by_percentile  figure 3
       draw_profile_panel       one design and variable, a line per size
       size_colours             a design's colour, pale to full, per size
-      draw_gain_panel          latin's gain over mc at every percentile
+      members_multiple         latin's gain over mc at every percentile
+      draw_gain_panel          ... drawn, with its average
       design_scales            a fitted design's c at every percentile
     Shared by every sampling figure, so they look and read alike:
       seed_styles              how each seed is drawn (picked out, or grey)
@@ -103,7 +104,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import to_rgb
 from matplotlib.patches import ConnectionPatch
-from matplotlib.transforms import blended_transform_factory
 from matplotlib.ticker import LogLocator, NullLocator
 
 import src.plotting.graphing as gr
@@ -223,9 +223,6 @@ GUIDE_WIDTH = 0.8
 #   zero's, as a fraction of the axis's height, for the two to be told
 #   apart
 MARK_SPACING = 0.08
-# - figure 1's row names (the temperature percentiles): where they sit
-#   across the figure, between the y-axis's name and its marks
-ROW_NAME_X = 0.05
 # - the explanatory text: dark ink, a regular weight (the figure style's
 #   light weight is too faint for small notes)
 NOTE = {'color': TRUTH_COLOUR, 'fontweight': 'normal', 'fontsize': 'small'}
@@ -1086,7 +1083,6 @@ def draw_convergence_panel(ax, statistics, line_sizes, population):
         ax.plot(along, scale * np.sqrt(1 / along - 1 / drawn_from),
                 color=colour, lw=STATISTIC_WIDTH, ls=DESIGN_LINE, zorder=3)
         scales[design] = scale
-    ax.set_xscale('log')
     return scales
 
 
@@ -1180,58 +1176,54 @@ def figure_convergence(study, inputs, ensemble, variables, years):
     # The seeds per group, e.g. 5 (for the footer)
     n_seeds = int(statistics['n_seeds'].min())
 
-    # The panels: a row per temperature percentile, a column per variable,
-    # every one on the same axes. Room above for the title and the
-    # summary, and below for the key and the footer
-    fig, axes = plt.subplots(
-        len(MARKED_PERCENTILES), len(shown), figsize=(16, 11.5),
-        sharex=True, sharey=True, squeeze=False,
-        gridspec_kw={'left': 0.1, 'right': 0.955, 'top': 0.82,
-                     'bottom': 0.17, 'hspace': 0.12, 'wspace': 0.10})
-    # The errors drawn, for the y-limits
-    drawn = []
+    # The error axis's limits, from just below the smallest error drawn
+    # to just above the largest: (groups x variables x percentiles,)
+    drawn = NORMAL_95 * statistics['rms'].sel(
+        definition=definition, output_variable=shown,
+        percentile=list(MARKED_PERCENTILES)).values.ravel()
+    drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
+    error_limits = (drawn.min() / 2, drawn.max() * 2)
+
+    # A panel for each temperature percentile (row) and variable (column).
+    # Room above for the title and the summary, and below for the key and
+    # the footer
+    n_rows, n_columns = len(MARKED_PERCENTILES), len(shown)
+    fig = plt.figure(figsize=(16, 11.5))
+    plt.subplots_adjust(left=0.1, right=0.955, top=0.82, bottom=0.17,
+                        hspace=0.12, wspace=0.10)
     for row, level in enumerate(MARKED_PERCENTILES):
         for column, variable in enumerate(shown):
-            ax = axes[row, column]
+            ax = plt.subplot2grid((n_rows, n_columns), (row, column))
             # This variable's statistics at this temperature percentile:
             # along group
             here = statistics.sel(definition=definition,
                                   output_variable=variable,
                                   percentile=level)
-            # The designs, on log axes
-            ax.set_yscale('log')
+            # The designs: dots, and their fits
             scales = draw_convergence_panel(ax, here, line_sizes,
                                             population)
             write_comparison(ax, scales)
-            drawn.append(NORMAL_95 * here['rms'].values)
-
-    # The shared axes: x across the sizes studied (with room either side),
-    # marked at the powers of ten; y from just below the smallest error to
-    # just above the largest
-    ax = axes[0, 0]
-    ax.set_xlim(line_sizes[0], line_sizes[-1])
-    ax.xaxis.set_major_locator(LogLocator(base=10, numticks=20))
-    drawn = np.concatenate(drawn)
-    drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
-    ax.set_ylim(drawn.min() / 2, drawn.max() * 2)
-    # The reporting lines and the axes' marks, the lines' names in the
-    # margin right of the last column
-    for row_axes in axes:
-        for ax in row_axes:
-            draw_reporting_lines(ax, named=ax is row_axes[-1])
-    # The variables, once each, above their columns, in their colours
-    for ax, variable in zip(axes[0], shown):
-        ax.set_title(variable, fontsize='x-large', fontweight='bold',
-                     color=plot_style.VAR_COLOURS.get(variable, TRUTH_COLOUR))
-    # The temperature percentiles, once each, left of their rows, like the
-    # variables (the y-axis's name says they're of the temperature): between
-    # the y-axis's name and its marks (x in the figure, y in the row)
-    for ax, level in zip(axes[:, 0], MARKED_PERCENTILES):
-        ax.text(ROW_NAME_X, 0.5, f'{level}th percentile',
-                transform=blended_transform_factory(fig.transFigure,
-                                                    ax.transAxes),
-                rotation=90, ha='center', va='center', fontsize='x-large',
-                fontweight='bold', color=TRUTH_COLOUR)
+            # The axes: log-log, the same in every panel; x marked at the
+            # powers of ten
+            ax.set_xscale('log')
+            ax.set_yscale('log')
+            ax.set_xlim(line_sizes[0], line_sizes[-1])
+            ax.set_ylim(error_limits)
+            ax.xaxis.set_major_locator(LogLocator(base=10, numticks=20))
+            # The reporting lines, named right of the last column
+            draw_reporting_lines(ax, named=column == n_columns - 1)
+            # Marks written only on the left column and the bottom row
+            ax.tick_params(labelleft=column == 0,
+                           labelbottom=row == n_rows - 1)
+            # The variable above the top row, in its colour
+            if row == 0:
+                ax.set_title(variable, fontsize='x-large', fontweight='bold',
+                             color=plot_style.VAR_COLOURS.get(
+                                 variable, TRUTH_COLOUR))
+            # The temperature percentile left of the row
+            if column == 0:
+                ax.set_ylabel(f'{level}th percentile', fontsize='x-large',
+                              fontweight='bold', color=TRUTH_COLOUR)
     # The axes' names, once each, across the figure
     fig.text(0.53, 0.125, 'Ensemble size, N (members, log)', ha='center',
              fontweight='normal')
@@ -1249,7 +1241,7 @@ def figure_convergence(study, inputs, ensemble, variables, years):
     joined_says = (f'Dots joined, dashed: {", ".join(joined)}. ' if joined
                    else '')
     add_header(
-        fig, axes[0, 0].get_position().x0,
+        fig, 0.1,
         'The members each design needs, for each number of decimal places '
         'reported',
         f'{definition}, {year}: {", ".join(designs)}, {n_seeds} or more '
@@ -1496,30 +1488,35 @@ def draw_profile_panel(ax, statistics, design):
     return design_groups['n_members'].values
 
 
-def draw_gain_panel(ax, statistics, population, colour):
-    """One panel of figure 3's last row: how many members the second of
-    COMPARED_DESIGNS needs for the same error as the first (↔), at every
-    temperature percentile, for one variable, from their fits.
+def members_multiple(statistics, population):
+    """↔: the members the second of COMPARED_DESIGNS needs for the same
+    error as the first, as a multiple of the first's, at every temperature
+    percentile, for one variable, from their fits.
 
-    ax: the axes
     statistics: the groups' statistics for one variable and definition:
         (group, percentile)
     population: A (see complete_size)
-    colour: the variable's colour
-    Returns the members' multiple averaged over GAIN_SPAN (its geometric
-    mean), e.g. 3.1.
+    Returns the multiple at every percentile, (percentile,), e.g. 3.1.
 
     At each percentile, each design's c comes from its own fit across the
     sizes (as in figure 1), so ↔ is (c_mc / c_latin)^2 there, and ↕, the
-    error's multiple at the same N, its square root (the right axis). 1
-    is no gain.
+    error's multiple at the same N, its square root. 1 is no gain.
     """
     first, second = COMPARED_DESIGNS
-    # The second's members for the same error, as a multiple of the
-    # first's, at every percentile: (percentile,)
-    members = (design_scales(statistics, second, population)
-               / design_scales(statistics, first, population)) ** 2
-    levels = statistics['percentile'].values
+    return (design_scales(statistics, second, population)
+            / design_scales(statistics, first, population)) ** 2
+
+
+def draw_gain_panel(ax, levels, members, colour):
+    """One panel of figure 3's last row: ↔ (see members_multiple) at every
+    temperature percentile, for one variable.
+
+    ax: the axes
+    levels: the temperature percentiles, (percentile,)
+    members: ↔ at each, (percentile,)
+    colour: the variable's colour
+    Returns ↔ averaged over GAIN_SPAN (its geometric mean), e.g. 3.1.
+    """
     # No gain, a guide
     ax.axhline(1, color=GUIDE_COLOUR, lw=GUIDE_WIDTH, zorder=1)
     # The multiple at every percentile
@@ -1570,7 +1567,7 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
         The gain row, y: ↔, the members mc needs for the same error, as a
            multiple of latin's (left, log), and ↕ = sqrt(↔), its error at
            the same N (right), at every percentile, from fits like figure
-           1's at each one (see draw_gain_panel), in the variable's
+           1's at each one (see members_multiple), in the variable's
            colour; dotted, its geometric mean over GAIN_SPAN, written in
            the upper left; the grey line at 1, no gain.
         The dotted verticals: the 5th, 50th and 95th, figure 1's rows.
@@ -1599,122 +1596,107 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
     # The seeds per group, e.g. 5 (for the footer)
     n_seeds = int(statistics['n_seeds'].min())
 
-    # The panels: a row per design, and the gain row, a column per
-    # variable; the designs' rows on one error axis. Room above for the
-    # title and the summary, and below for the key and the footer
-    n_rows = len(designs) + gain
-    fig = plt.figure(figsize=(16, 2.9 * n_rows + 4))
-    grid = fig.add_gridspec(n_rows, len(shown), left=0.1, right=0.945,
-                            top=1 - 2.6 / (2.9 * n_rows + 4),
-                            bottom=1.7 / (2.9 * n_rows + 4),
-                            hspace=0.12, wspace=0.10)
-    axes = np.empty((n_rows, len(shown)), dtype=object)
-    axes[0, 0] = fig.add_subplot(grid[0, 0])
-    for row in range(n_rows):
-        for column in range(len(shown)):
-            if row == column == 0:
-                continue
-            # Every panel on the first's temperature-percentile axis; the
-            # designs' on its error axis, the gain row's on its own
-            shared = (axes[0, 0] if row < len(designs)
-                      else axes[row, 0] if column else None)
-            axes[row, column] = fig.add_subplot(
-                grid[row, column], sharex=axes[0, 0], sharey=shared)
-    # The errors drawn, for the y-limits
-    drawn = []
+    # The designs' error axis's limits, from just below the smallest error
+    # to just above the largest: (group x variable x percentile,)
+    drawn = NORMAL_95 * statistics['rms'].sel(
+        output_variable=shown).values.ravel()
+    drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
+    error_limits = (drawn.min() / 2, drawn.max() * 2)
+    # The gain row's ↔ for each variable, and its axis's marks: doublings,
+    # from 1 to above the largest: {variable: (percentile,)}, [1, 2, 4 ...]
+    if gain:
+        members = {variable: members_multiple(
+                       statistics.sel(output_variable=variable), population)
+                   for variable in shown}
+        top = 1.3 * max(values.max() for values in members.values())
+        doublings = [2 ** power for power in range(int(np.log2(top)) + 1)]
+
+    # A panel for each design and the gain row (rows) and variable
+    # (column). Room above for the title and the summary, and below for
+    # the key and the footer
+    n_rows, n_columns = len(designs) + gain, len(shown)
+    height = 2.9 * n_rows + 4
+    fig = plt.figure(figsize=(16, height))
+    plt.subplots_adjust(left=0.1, right=0.945, top=1 - 2.6 / height,
+                        bottom=1.7 / height, hspace=0.12, wspace=0.10)
     sizes = {}
     overall = {}
     for column, variable in enumerate(shown):
         # This variable's statistics: (group, percentile)
         here = statistics.sel(output_variable=variable)
-        for row, design in enumerate(designs):
-            sizes[design] = draw_profile_panel(axes[row, column], here,
-                                               design)
-            drawn.append(NORMAL_95 * here['rms'].values)
-        if gain:
-            overall[variable] = draw_gain_panel(
-                axes[-1, column], here, population,
-                plot_style.VAR_COLOURS.get(variable, TRUTH_COLOUR))
-    # The marked percentiles down every column, named above its top panel
-    for column in range(len(shown)):
-        draw_marked_percentiles(axes[:, column], axes[0, column])
-
-    # The designs' error axis: log, from just below the smallest error to
-    # just above the largest, marked at the reporting tolerances, named in
-    # the margin right of the last column
-    drawn = np.concatenate([values.ravel() for values in drawn])
-    drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
-    axes[0, 0].set_yscale('log')
-    axes[0, 0].set_ylim(drawn.min() / 2, drawn.max() * 2)
-    for row in range(len(designs)):
-        for ax in axes[row]:
-            draw_reporting_lines(ax, named=ax is axes[row, -1])
-    # The gain row's axis: log, marked at doublings, from below no gain to
-    # above the largest multiple; ↕ on the right of the last column
-    if gain:
-        ax = axes[-1, 0]
-        ax.set_yscale('log')
-        top = max(max(line.get_ydata().max() for line in panel.lines
-                      if len(line.get_ydata()) > 2)
-                  for panel in axes[-1])
-        ax.set_ylim(0.7, top * 1.3)
-        marks = [2 ** power for power in range(int(np.log2(top * 1.3)) + 1)]
-        ax.set_yticks(marks, [f'{mark:g}' for mark in marks])
-        ax.yaxis.set_minor_locator(NullLocator())
-        right = axes[-1, -1].secondary_yaxis(
-            'right', functions=(np.sqrt, np.square))
-        right_marks = [np.sqrt(mark) for mark in marks]
-        right.set_yticks(right_marks,
-                         [f'{mark:.2g}' for mark in right_marks])
-        right.yaxis.set_minor_locator(NullLocator())
-        right.set_ylabel(f'↕ {COMPARED_DESIGNS[1]}\'s error at the same N,'
-                         f' × {COMPARED_DESIGNS[0]}\'s',
-                         fontweight='normal')
-        for panel in axes[-1]:
-            panel.grid(False)
-    # The x-axis: the temperature percentile, marked every 20
-    axes[0, 0].set_xlim(0, 100)
-    axes[0, 0].set_xticks(range(0, 101, 20))
-    # Marks only on the outer panels
-    for ax in axes.ravel():
-        ax.label_outer()
-    if gain:
-        # (label_outer hides the right axis's marks only on inner panels)
-        axes[-1, -1].tick_params(labelleft=False)
-
-    # The variables, once each, above their columns, in their colours
-    for ax, variable in zip(axes[0], shown):
-        ax.set_title(variable, fontsize='x-large', fontweight='bold',
-                     color=plot_style.VAR_COLOURS.get(variable, TRUTH_COLOUR),
-                     pad=18)
-    # The rows' names, once each, left of their rows: each design in its
-    # colour, the gain row in dark ink
-    names = [(design, DESIGN_COLOURS.get(design, GUIDE_COLOUR))
-             for design in designs]
-    if gain:
-        names.append((f'{COMPARED_DESIGNS[0]}\'s gain', TRUTH_COLOUR))
-    for ax, (name, colour) in zip(axes[:, 0], names):
-        ax.text(ROW_NAME_X, 0.5, name,
-                transform=blended_transform_factory(fig.transFigure,
-                                                    ax.transAxes),
-                rotation=90, ha='center', va='center', fontsize='x-large',
-                fontweight='bold', color=colour)
+        colour = plot_style.VAR_COLOURS.get(variable, TRUTH_COLOUR)
+        for row in range(n_rows):
+            ax = plt.subplot2grid((n_rows, n_columns), (row, column))
+            if row < len(designs):
+                # A design's row: a line for each size, on the designs'
+                # error axis, with the reporting lines named right of the
+                # last column
+                design = designs[row]
+                sizes[design] = draw_profile_panel(ax, here, design)
+                ax.set_yscale('log')
+                ax.set_ylim(error_limits)
+                draw_reporting_lines(ax, named=column == n_columns - 1)
+                if column == 0:
+                    ax.set_ylabel(design, fontsize='x-large',
+                                  fontweight='bold',
+                                  color=DESIGN_COLOURS.get(design,
+                                                           GUIDE_COLOUR))
+            else:
+                # The gain row: ↔ on a log axis marked at doublings, ↕ on
+                # the right of the last column
+                overall[variable] = draw_gain_panel(
+                    ax, here['percentile'].values, members[variable], colour)
+                ax.set_yscale('log')
+                ax.set_ylim(0.7, top)
+                ax.set_yticks(doublings, [f'{mark:g}' for mark in doublings])
+                ax.yaxis.set_minor_locator(NullLocator())
+                ax.grid(False)
+                if column == 0:
+                    ax.set_ylabel(f'{COMPARED_DESIGNS[0]}\'s gain',
+                                  fontsize='x-large', fontweight='bold',
+                                  color=TRUTH_COLOUR)
+                if column == n_columns - 1:
+                    right = ax.secondary_yaxis(
+                        'right', functions=(np.sqrt, np.square))
+                    right_marks = [np.sqrt(mark) for mark in doublings]
+                    right.set_yticks(right_marks, [f'{mark:.2g}'
+                                                   for mark in right_marks])
+                    right.yaxis.set_minor_locator(NullLocator())
+                    right.set_ylabel(
+                        f'↕ {COMPARED_DESIGNS[1]}\'s error at the same N, '
+                        f'× {COMPARED_DESIGNS[0]}\'s', fontweight='normal')
+            # The x-axis: the temperature percentile, marked every 20; the
+            # marked percentiles dotted, named above the top row
+            ax.set_xlim(0, 100)
+            ax.set_xticks(range(0, 101, 20))
+            draw_marked_percentiles([ax], ax if row == 0 else None)
+            # Marks written only on the left column and the bottom row
+            ax.tick_params(labelleft=column == 0,
+                           labelbottom=row == n_rows - 1)
+            # The variable above the top row, in its colour
+            if row == 0:
+                ax.set_title(variable, fontsize='x-large', fontweight='bold',
+                             color=colour, pad=18)
+            # The positions of the first and last design rows, for the
+            # axes' names
+            if column == 0 and row == 0:
+                first_box = ax.get_position()
+            if column == 0 and row == len(designs) - 1:
+                last_box = ax.get_position()
+            if column == 0 and row == n_rows - 1:
+                bottom_box = ax.get_position()
     # The axes' names: the error's across the designs' rows, the gain's
     # beside its row, the temperature percentile under the last row
-    designs_middle = (axes[0, 0].get_position().y1
-                      + axes[len(designs) - 1, 0].get_position().y0) / 2
-    fig.text(0.018, designs_middle, '1.96 × RMS of the error at that '
-             'temperature percentile across the seeds (K, log):\n95% of '
-             'runs are within it of the truth', rotation=90, va='center',
-             ha='center', fontweight='normal')
+    fig.text(0.018, (first_box.y1 + last_box.y0) / 2, '1.96 × RMS of the '
+             'error at that temperature percentile across the seeds (K, '
+             'log):\n95% of runs are within it of the truth', rotation=90,
+             va='center', ha='center', fontweight='normal')
     if gain:
-        box = axes[-1, 0].get_position()
-        fig.text(0.018, (box.y0 + box.y1) / 2,
+        fig.text(0.018, (bottom_box.y0 + bottom_box.y1) / 2,
                  f'↔ {COMPARED_DESIGNS[1]}\'s members for\nthe same error, '
                  f'× {COMPARED_DESIGNS[0]}\'s', rotation=90, va='center',
                  ha='center', fontweight='normal')
-    bottom = axes[-1, 0].get_position().y0
-    fig.text(0.53, bottom - 0.028, 'Temperature percentile, p',
+    fig.text(0.53, bottom_box.y0 - 0.028, 'Temperature percentile, p',
              ha='center', va='top', fontweight='normal')
 
     # The title, and a plain-words summary under it
@@ -1732,7 +1714,7 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
             f'{GAIN_SPAN[1]}th: ↔ ×{everything:.1f}, '
             f'↕ ×{np.sqrt(everything):.1f}.')
     add_header(
-        fig, axes[0, 0].get_position().x0,
+        fig, 0.1,
         'Where in the distribution the error lives, by design and size',
         f'{definition}, {year}: {", ".join(designs)}, {n_seeds} or more '
         f'seeds per size, against {study.reference_label}.{left_note}\n'
@@ -1749,7 +1731,7 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
                 f'to {size_label(sizes[design][-1])}')
                for design in designs]
     entries.append(reporting_entry())
-    add_key(fig, entries, y=0.6 / (2.9 * n_rows + 4), ncol=len(entries))
+    add_key(fig, entries, y=0.6 / height, ncol=len(entries))
     # The configuration, at the foot
     gr.add_configuration_text(fig, inputs, ensemble, variables, years,
                               extra=f'{n_seeds} or more seeds per size')
