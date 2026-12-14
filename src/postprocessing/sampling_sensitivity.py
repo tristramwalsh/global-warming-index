@@ -229,6 +229,31 @@ IN PLAIN WORDS, WHAT THE CODE DOES
 5. For each (design, N), across its seeds, at every temperature
    percentile: bias, spread, rms and abs_error_95 (see WHY SEVERAL SEEDS).
 
+STAGE C, A USER'S FIRST L (figure 5a)
+------------------------------------
+A release's members are in nested order (src/method/release.py), so a
+user who takes its first L members (e.g. 100 of 1000) takes a sample of
+the parent that is itself spread across the stratification target's
+distribution. How far is that sample's distribution from the parent's?
+
+1. The sizes: L from FIRST_L (10) to M, FIRST_L_SIZES_PER_DECADE to
+   each factor of ten (first_sizes).
+2. For each L, definition (in its study year, as in stage A) and
+   variable: the first L members' quantiles at the parent's levels from
+   0.5 to 99.5, minus the parent's (from its quantile file, the run's N
+   members, every 0.1 percent): the error at each temperature percentile.
+3. Two numbers from it: W1, the mean |error| over those levels (as
+   distribution_distance), and the largest |error| over the 5th to 95th
+   (GAP_LEVELS), the worst a headline value is off.
+4. A guide: what L members drawn at random would give, on average (see
+   random_draw_scale). Where a line is below its guide, the release's
+   order beats a random draw; for the target it should, by far; for the
+   other variables only as far as they go with the target.
+
+Why the parent and not the truth: stage C's error is the release's own,
+the part a user can choose by taking more members; the parent's own error
+against the truth is stage A's (see How the errors combine, above).
+
 How the functions connect:
     calculate_sampling_sensitivity   the step: every regressed-years folder
                                      of every configuration, its study, and
@@ -253,6 +278,15 @@ How the functions connect:
                                      figure 4)
     statistics_table                 the CSV's table, at the headline
                                      temperature percentiles
+    configuration_folders            every regressed-years folder, with its
+                                     configuration
+  Stage C (figure 5a):
+    calculate_release_guides         the step: every release's first-L
+                                     errors
+    release_guide                    one release's
+    first_sizes                      the Ls measured
+    random_draw_scale                the random-draw guide's c, from the
+                                     parent's quantiles
 
 The study of each folder is kept (returned) for the figures
 (src/plotting/figures_sampling.py), which need every run's errors at every
@@ -266,6 +300,7 @@ isn't written: it follows from these (design_members_needed), and figure
 4 (b) shows it.
 """
 import os
+import re
 import types
 
 import numpy as np
@@ -286,6 +321,18 @@ HEADLINE_PERCENTILES = (5, 17, 50, 83, 95)
 
 # The start of a quantile file's name (see OUTPUT NAMES in results_layout)
 QUANTILE_FILE_START = 'GWI_timeseries-quantiles_'
+# ... and of a release's members file, whose name is its parent's quantile
+# file's, but for the start and its RELEASE--<release> field
+MEMBERS_FILE_START = 'GWI_timeseries-members_'
+RELEASE_FIELD = re.compile(r'_RELEASE--([^_]+)')
+
+# Stage C: the smallest first L measured, and how many Ls to each factor of
+# ten from it up to M (e.g. 10, 13, 18, 24, ..., 1000)
+FIRST_L = 10
+FIRST_L_SIZES_PER_DECADE = 8
+# ... and the temperature percentiles the largest gap is taken over: the
+# headline ones' span
+GAP_LEVELS = (5, 95)
 
 # The decimal places a value might be reported to, each with its own
 # tolerance (see reporting_tolerance), drawn as a line on every error axis
@@ -969,21 +1016,20 @@ def folder_study(folder, configuration):
         left_out_size=left_out, population=population, table=table)
 
 
-def calculate_sampling_sensitivity():
-    """The step: the study of every regressed-years folder of every
-    configuration that is a size study, and its CSV.
+def configuration_folders():
+    """Every regressed-years folder under ITERATIONS_FOLDER, walked as
+    calculate_iteration_averages does (inputs, ensemble selection,
+    regressed variables, regressed years).
 
-    Walks ITERATIONS_FOLDER as calculate_iteration_averages does (inputs,
-    ensemble selection, regressed variables, regressed years), runs
-    folder_study on each folder, and writes each study's table to
-    AGGREGATED_FOLDER, beside the folder's averages, as
-    GWI_headlines-sampling-error_<configuration>.csv.
-
-    Returns a dict mapping each studied folder's (inputs, ensemble
-    selection, regressed variables, regressed years) to its study (see
-    folder_study), for the figures; empty if none is a size study.
+    Yields (key, configuration, folder):
+        key: (inputs, ensemble, variables, years), the labels, e.g.
+            ('ERF--IGCC-2025_...', 'ERF-all_GMT-all', 'GHG-Nat-OHF',
+            '1850-2025')
+        configuration: the same as the folders and file names give it,
+            '<inputs>_ENSEMBLE-MEMBER--<ensemble>_VARIABLES--<variables>_
+            REGRESSED-YEARS--<years>'
+        folder: its path, ending in '/'
     """
-    studies = {}
     for inputs in results_layout.get_input_labels(
             results_layout.ITERATIONS_FOLDER):
         inputs_folder = f'{results_layout.ITERATIONS_FOLDER}/{inputs}'
@@ -999,19 +1045,224 @@ def calculate_sampling_sensitivity():
                     configuration = (
                         f'{inputs}_ENSEMBLE-MEMBER--{ensemble}_'
                         f'VARIABLES--{variables}_REGRESSED-YEARS--{years}')
-                    # Its study, if it is a size study
+                    # ... and its folder
                     folder = f'{variables_folder}/REGRESSED-YEARS--{years}/'
-                    study = folder_study(folder, configuration)
-                    if study is None:
-                        continue
-                    # Its CSV, beside the configuration's averages
-                    out_folder = folder.replace(
-                        results_layout.ITERATIONS_FOLDER,
-                        results_layout.AGGREGATED_FOLDER)
-                    os.makedirs(out_folder, exist_ok=True)
-                    results_layout.write_csv(
-                        study.table,
-                        f'{out_folder}GWI_headlines-sampling-error_'
-                        f'{configuration}.csv')
-                    studies[(inputs, ensemble, variables, years)] = study
+                    yield ((inputs, ensemble, variables, years),
+                           configuration, folder)
+
+
+def calculate_sampling_sensitivity():
+    """The step: the study of every regressed-years folder of every
+    configuration that is a size study, and its CSV.
+
+    Runs folder_study on each folder (configuration_folders), and writes
+    each study's table to AGGREGATED_FOLDER, beside the folder's averages,
+    as
+    GWI_headlines-sampling-error_<configuration>.csv.
+
+    Returns a dict mapping each studied folder's (inputs, ensemble
+    selection, regressed variables, regressed years) to its study (see
+    folder_study), for the figures; empty if none is a size study.
+    """
+    studies = {}
+    for key, configuration, folder in configuration_folders():
+        # Its study, if it is a size study
+        study = folder_study(folder, configuration)
+        if study is None:
+            continue
+        # Its CSV, beside the configuration's averages
+        out_folder = folder.replace(results_layout.ITERATIONS_FOLDER,
+                                    results_layout.AGGREGATED_FOLDER)
+        os.makedirs(out_folder, exist_ok=True)
+        results_layout.write_csv(
+            study.table,
+            f'{out_folder}GWI_headlines-sampling-error_{configuration}.csv')
+        studies[key] = study
     return studies
+
+
+def first_sizes(n_release):
+    """Stage C, step 1: the first Ls measured, from FIRST_L to M,
+    evenly spaced on a log axis, FIRST_L_SIZES_PER_DECADE to each factor of
+    ten, as whole members (int, ascending, each once, M last).
+
+    n_release: M, the release's members
+    E.g. M = 1000: 10, 13, 18, 24, 32, 42, 56, 75, 100, ..., 750, 1000.
+    """
+    # How many factors of ten from the smallest to M, and so how many sizes
+    n_decades = np.log10(n_release / FIRST_L)
+    n_sizes = int(np.ceil(n_decades * FIRST_L_SIZES_PER_DECADE)) + 1
+    # Evenly spaced on a log axis, rounded to whole members: (sizes,)
+    return np.unique(np.round(
+        np.geomspace(FIRST_L, n_release, n_sizes)).astype(int))
+
+
+def random_draw_scale(parent):
+    """Stage C's guide: what L members drawn at random from the parent would
+    give for W1, on average, as c / sqrt(L); returns c, in K (or K year-1).
+
+    parent:
+        the parent's quantiles at every 0.1 percent, (percentile, ...)
+    Returns c, (...).
+
+    In plain words: the pth percentile of L random members is off from
+    the parent's by a random amount whose standard deviation is
+        sqrt(p (1 - p) / L) / f,
+    where f is the distribution's density at that percentile (the
+    sample's pth percentile is off by about as much as the fraction of
+    members below it is, sqrt(p (1 - p) / L), divided by how many members
+    there are per kelvin there). Its mean |error| is sqrt(2 / pi) of
+    that, if normal. W1 is the mean |error| over the levels from 0.5 to
+    99.5, so averaging over them:
+        c = sqrt(2 / pi) x mean over p of sqrt(p (1 - p)) / f(p).
+    1 / f is the slope of the parent's quantiles, dQ/dp (p as a fraction),
+    which its quantile file gives, so nothing is assumed about the
+    distribution's shape.
+
+    Worked example: a normal distribution of standard deviation s has
+    c = 1.24 s. For Ant in 2025, s is about 0.07 K, so c is about 0.087
+    K: the first 100 random members' W1 is about 0.0087 K, the first 1000's
+    about 0.0027 K.
+
+    Why: it's the line a release's order should beat. Its error falls as
+    1/sqrt(L), like mc's in stage A (sampling a release's first L is
+    sampling L members of the parent).
+    """
+    # The levels as fractions, and the slope of the quantiles there:
+    # (percentile,) and (percentile, ...)
+    fractions = parent['percentile'] / 100
+    slope = parent.differentiate('percentile') * 100
+    # Each level's standard deviation for one member, sqrt(p (1 - p)) dQ/dp,
+    # over W1's levels: (percentile, ...)
+    low, high = W1_LEVELS
+    spread = (np.sqrt(fractions * (1 - fractions)) * slope).sel(
+        percentile=slice(low, high))
+    # Its mean |error| (sqrt(2 / pi) of it), averaged over them: (...)
+    return np.sqrt(2 / np.pi) * spread.mean('percentile')
+
+
+def release_guide(folder, members_name, last_regressed_year):
+    """Stage C: how far a release's first L members are from its parent,
+    for each L (first_sizes), definition (in its study year) and variable.
+
+    folder:
+        the regressed-years folder (see read_samples)
+    members_name:
+        the release's members file in it, named as its parent's quantile
+        file, with a RELEASE--<release> field
+    last_regressed_year:
+        the end of the regressed years, e.g. 2025
+    Returns a SimpleNamespace, or None if the parent has no quantile file
+    (QUANTILE_STEP none) or no definition has a study year:
+    - release: the release field, e.g. 'stratified-Ant2025-1000'
+    - parent: the parent's design, N and seed, e.g. 'latin-6000000-seed42'
+    - method, target: how its members were chosen, and the target, e.g.
+      'stratified', ('Ant', 2025) (None for a random release); the target
+      is an ANNUAL value
+    - n_release: M
+    - years: each definition's study year, along definition
+    - sizes: the Ls, (sizes,)
+    - distance: W1 of each first L, (size, definition, output_variable)
+    - largest_gap: its largest |error| over GAP_LEVELS, the same dims
+    - random_scale: the random-draw guide's c (random_draw_scale),
+      (definition, output_variable)
+    """
+    # The release's field, and the parent's quantile file
+    release = RELEASE_FIELD.search(members_name).group(1)
+    quantile_name = (QUANTILE_FILE_START
+                     + RELEASE_FIELD.sub('', members_name)
+                     [len(MEMBERS_FILE_START):])
+    if not os.path.exists(os.path.join(folder, quantile_name)):
+        return None
+    members = xr.open_dataset(os.path.join(folder, members_name))
+    parent = xr.open_dataset(os.path.join(folder, quantile_name))
+    # The sizes measured
+    n_release = members.sizes['member']
+    sizes = first_sizes(n_release)
+
+    distances, gaps, scales, years = [], [], [], {}
+    for definition in members.data_vars:
+        # The definition's study year, as in stage A
+        year = study_year([parent[definition]], last_regressed_year)
+        if year is None:
+            continue
+        years[definition] = year
+        # The parent's quantiles that year: (percentile, output_variable)
+        parent_year = parent[definition].sel(year=year).astype(float)
+        scales.append(random_draw_scale(parent_year))
+        # ... at W1's levels: (levels, output_variable)
+        low, high = W1_LEVELS
+        parent_levels = parent_year.sel(percentile=slice(low, high))
+        levels = parent_levels['percentile'].values
+        # The release's members that year, in nested order: (member,
+        # output_variable)
+        release_year = (members[definition].sel(year=year).astype(float)
+                        .transpose('member', 'output_variable'))
+        # Each first L's quantiles at those levels: (size, levels,
+        # output_variable)
+        first = np.stack([np.percentile(release_year.values[:size], levels,
+                                        axis=0)
+                          for size in sizes])
+        # ... and their errors against the parent's: (size, percentile,
+        # output_variable)
+        errors = xr.DataArray(first, coords=[('size', sizes),
+                                             parent_levels['percentile'],
+                                             parent_levels['output_variable']]
+                              ) - parent_levels
+        # W1, and the largest gap over GAP_LEVELS: (size, output_variable)
+        distances.append(distribution_distance(errors))
+        gap_low, gap_high = GAP_LEVELS
+        gaps.append(abs(errors.sel(percentile=slice(gap_low, gap_high)))
+                    .max('percentile'))
+    if not years:
+        return None
+
+    # The target, from the file's attributes, e.g. 'Ant in 2025'
+    method = members.attrs['release_method']
+    target = None
+    if method == 'stratified':
+        variable, year = members.attrs['release_target'].split(' in ')
+        target = (variable, int(year))
+    definitions = xr.DataArray(list(years), dims='definition',
+                               name='definition')
+    return types.SimpleNamespace(
+        release=release,
+        parent=(f'{parent.attrs["sampling_design"]}-'
+                f'{parent.attrs["ensemble_size"]}-seed{parent.attrs["seed"]}'),
+        method=method, target=target, n_release=n_release,
+        years=xr.DataArray(list(years.values()),
+                           coords=[definitions]),
+        sizes=sizes,
+        distance=xr.concat(distances, definitions).transpose(
+            'size', 'definition', 'output_variable'),
+        largest_gap=xr.concat(gaps, definitions).transpose(
+            'size', 'definition', 'output_variable'),
+        random_scale=xr.concat(scales, definitions))
+
+
+def calculate_release_guides():
+    """Stage C's step: every release's guide (release_guide), in every
+    regressed-years folder (configuration_folders).
+
+    Returns a dict mapping each folder's (inputs, ensemble selection,
+    regressed variables, regressed years) to its releases' guides, a list;
+    empty if no folder has a release with its parent's quantiles.
+    """
+    guides = {}
+    for key, configuration, folder in configuration_folders():
+        # The end of the regressed years, from the folder's name
+        last_regressed_year = int(key[-1].rsplit('-', 1)[-1])
+        # The folder's releases, by name
+        names = sorted(name for name in os.listdir(folder)
+                       if name.startswith(MEMBERS_FILE_START)
+                       and RELEASE_FIELD.search(name))
+        folder_guides = [release_guide(folder, name, last_regressed_year)
+                         for name in names]
+        folder_guides = [guide for guide in folder_guides
+                         if guide is not None]
+        if folder_guides:
+            print(f'Release guidance for {configuration}: '
+                  + ', '.join(f'{guide.parent} {guide.release}'
+                              for guide in folder_guides))
+            guides[key] = folder_guides
+    return guides

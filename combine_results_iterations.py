@@ -502,3 +502,12 @@ if __name__ == '__main__':
         print('No size studies: no sampling sensitivity to draw.')
     # ... and its figures, into plots/<tag>/sampling/
     figures_sampling.draw_sampling_figures(sampling_studies)
+
+    # 8. How far each release's first L members are from its parent, for a
+    # user choosing how many to take; and its figure (5a), beside them
+    print('\nRelease guidance')
+    release_guides = sampling_sensitivity.calculate_release_guides()
+    if not release_guides:
+        print('No releases with their parent\'s quantiles: no release '
+              'guidance to draw.')
+    figures_sampling.draw_release_figures(release_guides)

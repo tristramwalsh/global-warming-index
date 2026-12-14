@@ -86,6 +86,8 @@ How the functions connect:
                                a fitted design's c at every percentile
     figure_design_comparison  figure 4
       mean_distances           (a): each group's mean across seeds of W1
+    draw_release_figures     the release step: every release's figure 5a
+    figure_release_guidance  figure 5a
     Shared by every sampling figure, so they look and read alike:
       seed_styles              how each seed is drawn (picked out, or grey)
       draw_seed_dot            one seed's error at one percentile, as a dot
@@ -297,11 +299,12 @@ def draw_reporting_lines(ax, named=False, marked=True):
     marks = [] if is_log else [0.0]
     for places in sampling_sensitivity.REPORTED_DECIMALS:
         tolerance = sampling_sensitivity.reporting_tolerance(places)
-        # Where it goes (both signs on a signed axis), if in view and, on
-        # a linear axis, clear of zero
+        # Where it goes (both signs on a signed axis), if in view (an edge
+        # counts: figure 5a's axis starts at one) and, on a linear axis,
+        # clear of zero
         clear_of_zero = is_log or tolerance >= MARK_SPACING * (high - low)
         marks_in_view = [mark for mark in (tolerance, -tolerance)
-                         if low < mark < high and clear_of_zero]
+                         if low <= mark <= high and clear_of_zero]
         # Its line at each, behind everything
         for mark in marks_in_view:
             ax.axhline(mark, color=GUIDE_COLOUR, lw=GUIDE_WIDTH, zorder=1)
@@ -322,10 +325,15 @@ def draw_reporting_lines(ax, named=False, marked=True):
     ax.grid(False)
 
 
-def reporting_entry():
-    """The key's entry for the reporting tolerances, (mark, name)."""
+def reporting_entry(unit='K'):
+    """The key's entry for the reporting tolerances, (mark, name).
+
+    unit: the unit the tolerances are in, e.g. 'K (K decade⁻¹ for RATES)':
+        the rule is the same in any unit, half the last digit reported
+    """
     return (plt.Line2D([], [], color=GUIDE_COLOUR, lw=GUIDE_WIDTH),
-            'Stable to d decimal places below it: ½ × 10⁻ᵈ K (JCGM 101)')
+            f'Stable to d decimal places below it: ½ × 10⁻ᵈ {unit} '
+            '(JCGM 101)')
 
 
 def draw_truth_line(ax):
@@ -1984,3 +1992,206 @@ def draw_sampling_figures(studies):
         path = figure_design_comparison(study, inputs, ensemble, variables,
                                         years)
         print(f'  Figure 4, design comparison: {path}')
+
+
+def figure_release_guidance(guide, inputs, ensemble, variables, years):
+    """Figure 5a: how far a release's first L members are from its parent,
+    as L grows, for each variable and definition: how many of a release a
+    user should take.
+
+    guide:
+        one release's guide (see sampling_sensitivity.release_guide)
+    inputs, ensemble, variables, years:
+        the configuration's labels (see figure_reading_guide)
+    Returns the saved figure's path.
+
+    WHEN IT'S DRAWN: for every release whose parent has its quantile file,
+    from the release and that file alone (one run: the nested order makes
+    every first L a prefix of the release, so no extra runs are needed).
+
+    WHAT IT SHOWS: each definition at its study year, against the parent
+    (the run's N members), not the truth (stage A's figures give the
+    parent's own error).
+        Columns: the definitions, named above each.
+        Rows: W1 (the mean |error| over the 0.5th-99.5th temperature
+            percentiles: the whole distribution), and the largest |error|
+            over the 5th-95th (the worst headline value).
+        x: L, the release's first members taken, log, from 10 to M.
+        y: the measure, in K (K decade-1 for RATES), log, one axis per
+           row for every definition, so they can be compared, its bottom
+           edge the reporting tolerance just below the lowest line; marked
+           at
+           the reporting tolerances, unnamed (for RATES, the same numbers
+           in K decade-1: a rate reported to d places bears half its last
+           digit, as a level does).
+        A line per variable (SHOWN_VARIABLES), in its colour; the
+        stratification target (e.g. Ant, ANNUAL), heavier and named.
+        Dotted, on the W1 row: what L members drawn at random would give,
+        on average, c / sqrt(L) (see sampling_sensitivity.
+        random_draw_scale).
+    ITS POINT: it depicts how wrong the first L released members are, and for
+    which variables: the target's line falls far below its random-draw theory
+    line (the release is specifically ordered in order to minimise for that);
+    the other variables sit near their own random-draw guide lines (they drop
+    with the target only as far as they are correlated with it across the
+    ensemble). If you need to report to d decimal places, you need roughly the
+    L where the required variable's line falls below the line for d.
+    """
+    definitions = list(guide.years['definition'].values)
+    output_variables = [variable for variable in SHOWN_VARIABLES
+                        if variable in guide.distance['output_variable']]
+    target_variable = guide.target[0] if guide.target else None
+    # The lines' widths: the target's, heavier, the other variables', and
+    # the random-draw guides' (dotted, thick enough for the colour to show)
+    target_width, line_width, guide_width = 3.2, 1.5, 1.5
+    guide_style = (0, (1, 1.5))
+    # Every value in the unit drawn: K, and for the rates K decade-1, the
+    # unit warming rates are quoted in (the files' K year-1, x 10): along
+    # definition
+    unit_scale = xr.where(guide.years['definition'] == 'RATES', 10, 1)
+    distance = guide.distance * unit_scale
+    largest_gap = guide.largest_gap * unit_scale
+    random_scale = guide.random_scale * unit_scale
+    # The rows: each one's name, and its values, (size, definition,
+    # output_variable)
+    rows = [('Whole distribution:\nW1 (K)', distance),
+            ('Worst headline value:\nlargest gap, 5th-95th (K)',
+             largest_gap)]
+    # The reporting tolerances, coarsest first
+    tolerances = [sampling_sensitivity.reporting_tolerance(places)
+                  for places in sampling_sensitivity.REPORTED_DECIMALS]
+
+    # A panel for each measure (row) and definition (column). Room above
+    # for the title and the summary, and below for the key and the footer
+    n_rows, n_columns = len(rows), len(definitions)
+    fig = plt.figure(figsize=(16, 9))
+    plt.subplots_adjust(left=0.1, right=0.955, top=0.83, bottom=0.18,
+                        hspace=0.12, wspace=0.22)
+    for row, (row_name, values) in enumerate(rows):
+        # Every value the row draws: its lines, and on the top row the
+        # random-draw guides at the smallest and largest L
+        drawn = values.sel(output_variable=output_variables).values.ravel()
+        if row == 0:
+            scales = random_scale.sel(
+                output_variable=output_variables).values.ravel()
+            drawn = np.concatenate([drawn,
+                                    scales / np.sqrt(guide.sizes[0]),
+                                    scales / np.sqrt(guide.sizes[-1])])
+        drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
+        # The row's y axis, shared by every definition: from the tolerance
+        # just below the lowest value drawn (so the bottom edge is a
+        # tolerance's line), else the finest, to half again above the
+        # highest
+        below = [tolerance for tolerance in tolerances
+                 if tolerance <= drawn.min()]
+        bottom = below[0] if below else tolerances[-1]
+        top = 1.5 * drawn.max()
+
+        for column, definition in enumerate(definitions):
+            ax = plt.subplot2grid((n_rows, n_columns), (row, column))
+            for variable in output_variables:
+                colour = plot_style.VAR_COLOURS.get(variable, TRUTH_COLOUR)
+                # The stratification target, heavier: the variable it was
+                # made for, in its ANNUAL value
+                is_target = (variable == target_variable
+                             and definition == SHOWN_DEFINITION)
+                # The first Ls' values: (size,)
+                line = values.sel(definition=definition,
+                                  output_variable=variable)
+                ax.plot(guide.sizes, line, color=colour,
+                        lw=target_width if is_target else line_width,
+                        zorder=4 if is_target else 3)
+                # On the top row, the random draw's W1, c / sqrt(L),
+                # dotted in the same colour
+                if row == 0:
+                    scale = float(random_scale.sel(
+                        definition=definition, output_variable=variable))
+                    ax.plot(guide.sizes, scale / np.sqrt(guide.sizes),
+                            color=colour, lw=guide_width, ls=guide_style,
+                            zorder=2)
+                # The target named at its line's right end
+                if is_target:
+                    ax.text(guide.sizes[-1], float(line[-1]), 'target  ',
+                            ha='right', va='top', color=colour,
+                            fontweight='bold', fontsize='small')
+            # The axes: log-log, x marked at the powers of ten, y the row's
+            ax.set_xscale('log')
+            ax.set_yscale('log')
+            ax.set_xlim(guide.sizes[0], guide.sizes[-1])
+            ax.set_ylim(bottom, top)
+            ax.xaxis.set_major_locator(LogLocator(base=10, numticks=20))
+            # The reporting lines, unnamed: the axis's marks give their
+            # values (in K decade-1 for the rates)
+            draw_reporting_lines(ax)
+            # Marks written only on the left column and the bottom row
+            ax.tick_params(labelbottom=row == n_rows - 1,
+                           labelleft=column == 0)
+            # The definition and its year above the top row (and the
+            # rates' unit)
+            if row == 0:
+                unit = ' (K decade⁻¹)' if definition == 'RATES' else ''
+                year = int(guide.years.sel(definition=definition))
+                ax.set_title(f'{definition}, {year}{unit}',
+                             fontsize='large', fontweight='bold',
+                             color=TRUTH_COLOUR)
+            # The measure left of the row
+            if column == 0:
+                ax.set_ylabel(row_name, fontsize='large',
+                              fontweight='bold', color=TRUTH_COLOUR)
+    # The x-axis's name, once, across the figure
+    fig.text(0.53, 0.115, 'L, the release\'s first members taken (log)',
+             ha='center', fontweight='normal')
+
+    # The title, and a plain-words summary under it
+    target_note = (f'stratified on {guide.target[0]} '
+                   f'({SHOWN_DEFINITION}, {guide.target[1]}), the heavy '
+                   'line' if guide.target else guide.method)
+    add_header(
+        fig, 0.1,
+        f'How many of the release\'s {guide.n_release:,} members to take',
+        f'{guide.release} of {guide.parent}: {target_note}. Each line: '
+        'how far the release\'s first L members are from the whole run '
+        '(its parent), for one variable.\n'
+        'Top: the whole distribution, W1 (the mean gap between their '
+        'temperature percentiles, 0.5th to 99.5th). Bottom: the worst '
+        'headline value, the largest gap from the 5th to the 95th.\n'
+        'Dotted: L members drawn at random, on average. Grey lines: the '
+        'error a value reported to d decimal places can bear; take about '
+        'the L where your variable\'s line falls below one.')
+    # The key, under the panels, one row: the variables, the target, the
+    # guide, the tolerances
+    entries = [(plt.Line2D([], [], color=plot_style.VAR_COLOURS.get(
+                    variable, TRUTH_COLOUR), lw=line_width), variable)
+               for variable in output_variables]
+    if guide.target:
+        entries.append((plt.Line2D([], [], color=TRUTH_COLOUR,
+                                   lw=target_width),
+                        'Stratification target'))
+    entries.append((plt.Line2D([], [], color=TRUTH_COLOUR,
+                               lw=guide_width, ls=guide_style),
+                    'Random draw of L'))
+    entries.append(reporting_entry('K (K decade⁻¹ for RATES)'))
+    add_key(fig, entries, y=0.065, ncol=len(entries))
+    # The configuration, at the foot
+    gr.add_configuration_text(fig, inputs, ensemble, variables, years,
+                              extra=f'Release: {guide.parent} '
+                              f'{guide.release}')
+    return save_sampling_figure(
+        fig, f'ReleaseGuidance-{guide.parent}-{guide.release}', inputs,
+        ensemble, variables, years)
+
+
+def draw_release_figures(guides):
+    """The release step: every release's figure 5a.
+
+    guides:
+        the releases' guides (see sampling_sensitivity.
+        calculate_release_guides), a dict mapping (inputs, ensemble,
+        variables, years) to a list of guides
+    Prints each figure's path.
+    """
+    for (inputs, ensemble, variables, years), folder_guides in guides.items():
+        for guide in folder_guides:
+            path = figure_release_guidance(guide, inputs, ensemble,
+                                           variables, years)
+            print(f'  Figure 5a, release guidance: {path}')
