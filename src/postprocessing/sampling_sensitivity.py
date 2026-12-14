@@ -332,6 +332,7 @@ import re
 import numpy as np
 import pandas as pd
 import xarray as xr
+from scipy.stats import gmean
 
 import src.postprocessing.results_layout as results_layout
 import src.outputs.summaries as summaries
@@ -465,10 +466,10 @@ def root_n_scale(n_members, error, population=np.inf):
     # errors' first axis: (sizes, 1, ...)
     factor = (1 / n_members - 1 / population).reshape(
         (-1,) + (1,) * (error.ndim - 1))
-    # Each size's estimate of c, on a log scale: (sizes, ...)
-    estimates = np.log(error) - 0.5 * np.log(factor)
+    # Each size's estimate of c, error / sqrt(1/N - 1/A): (sizes, ...)
+    estimates = error / np.sqrt(factor)
     # Their geometric mean, across the sizes: (...)
-    return np.exp(estimates.mean(axis=0))
+    return gmean(estimates, axis=0)
 
 
 # The temperature percentiles the whole-distribution distance (W1) averages

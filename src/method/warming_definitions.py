@@ -31,15 +31,13 @@ def temp_signal(data, w, method):
         # Add zeros to the beginning (corresponding to pre-industrial state)
         extrap_start = np.zeros(start_pad)
 
-        # Extrapolate the final w years to the end of the data
-        A = np.vstack([np.arange(w), np.ones(w)]).T
-        coef = np.linalg.lstsq(A, data[-w:], rcond=None)[0]
-        B = np.vstack([np.arange(w + end_pad), np.ones(w + end_pad)]).T
-        extrap_end = np.sum(coef*B, axis=1)[-end_pad:]
+        # A straight line fitted to the final w years, x = 0 to w - 1,
+        # and carried on for end_pad years past them, x = w onwards
+        line = np.polyfit(np.arange(w), data[-w:], 1)
+        extrap_end = np.polyval(line, np.arange(w, w + end_pad))
         data_padded = np.concatenate((extrap_start, data, extrap_end), axis=0)
 
     return moving_average(data_padded, w)
-    return np.convolve(data_padded, np.ones(w), 'valid') / w
 
 
 def _trend_weights(n):

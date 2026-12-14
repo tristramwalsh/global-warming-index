@@ -687,13 +687,11 @@ def figure_waterfall(
         ax.set_yticklabels(yticklabels)
 
         # Style the tick labels (Bold and Colored for Aggregates)
-        labels = ax.get_yticklabels()
-        for i, label_obj in enumerate(labels):
-            # Match label to plot_item
-            # Note: yticks and plot_items are in the same order (top to bottom)
-            if plot_items[i]['type'] in ['subtotal', 'total']:
+        # Note: yticks and plot_items are in the same order (top to bottom)
+        for label_obj, item in zip(ax.get_yticklabels(), plot_items):
+            if item['type'] in ['subtotal', 'total']:
                 label_obj.set_fontweight('bold')
-                label_obj.set_color(params['colours'][plot_items[i]['var']])
+                label_obj.set_color(params['colours'][item['var']])
 
         # Remove spines
         for location in ['top', 'left', 'right']:

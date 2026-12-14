@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import scipy.stats as ss
 import src.method.variables as variables
+import src.method.warming_definitions as warming_definitions
 import gc
 
 
@@ -162,28 +163,26 @@ def running_mean_internal_variability(
         'HadCRUT-2025'
     """
     lims = [0.6, 0.4, 0.15]
-    for t in range(len(timeframes)):
+    # A row for each running-mean window, with its y-axis limit
+    for row, (window, limit) in enumerate(zip(timeframes, lims)):
         axA = plt.subplot2grid(
-            shape=(len(timeframes), 4), loc=(t, 0), rowspan=1, colspan=3)
+            shape=(len(timeframes), 4), loc=(row, 0), rowspan=1, colspan=3)
         axB = plt.subplot2grid(
-            shape=(len(timeframes), 4), loc=(t, 3), rowspan=1, colspan=1)
+            shape=(len(timeframes), 4), loc=(row, 3), rowspan=1, colspan=1)
 
-        axA.set_ylim(-lims[t], lims[t])
-        cut_beg = timeframes[t]//2
-        cut_end = timeframes[t]-1-timeframes[t]//2
+        axA.set_ylim(-limit, limit)
+        cut_beg = window//2
+        cut_end = window-1-window//2
         _time = df_temp_PiC.index.to_numpy()
 
-        if timeframes[t] == 1:
+        if window == 1:
             _time_sliced = _time[:]
         else:
             _time_sliced = _time[cut_beg: -cut_end]
 
         for ens in df_temp_PiC.columns:
-            _data = np.convolve(
-                df_temp_PiC[ens],
-                np.ones(timeframes[t]),
-                'valid') / timeframes[t]
-            # _data = moving_average(df_temp_PiC[ens], timeframes[t])
+            _data = warming_definitions.moving_average(
+                df_temp_PiC[ens], window)
             axA.plot(_time_sliced, _data, label='CMIP6 PiControl',
                      color='gray', alpha=0.3)
 
@@ -192,11 +191,8 @@ def running_mean_internal_variability(
             y = density(x)
             axB.plot(y, x, color='gray', alpha=0.3)
 
-        # _data = moving_average(temp_Obs_IV, timeframes[t])
-        _data = np.convolve(
-            temp_Obs_IV,
-            np.ones(timeframes[t]),
-            'valid') / timeframes[t]
+        _data = warming_definitions.moving_average(
+            temp_Obs_IV, window)
         axA.plot(_time_sliced, _data, label=f'{gmt_id} median',
                  color='xkcd:teal', alpha=1)
         density = ss.gaussian_kde(_data)
@@ -204,13 +200,12 @@ def running_mean_internal_variability(
         y = density(x)
         axB.plot(y, x, color='xkcd:teal', alpha=1)
 
-        # axes[i].set_ylim([-0.6, +0.6])
         axA.set_xlim(1845, 2030)
         axB.set_ylim(axA.get_ylim())
         # axB.get_yaxis().set_visible(False)
         axB.get_xaxis().set_visible(False)
         axA.set_ylabel('Internal Variability (°C) \n'+
-                       f'({timeframes[t]}-year moving mean)')
+                       f'({window}-year moving mean)')
 
 
 def plot_internal_variability_sample(
@@ -221,18 +216,18 @@ def plot_internal_variability_sample(
     gmt_id: the reference temperature dataset, for the legend, e.g.
         'HadCRUT-2025'
     """
-    for p in range(len(sigmas)):
+    # A band for each range of the piControl segments, e.g. 17-83 and
+    # 5-95: over time, and as a box of its time-mean
+    for low, high in sigmas:
         ax1.fill_between(
             df_temp_PiC.index,
-            df_temp_PiC.quantile(q=sigmas_all[p]/100, axis=1),
-            df_temp_PiC.quantile(q=sigmas_all[-(p+2)]/100, axis=1),
+            df_temp_PiC.quantile(q=low/100, axis=1),
+            df_temp_PiC.quantile(q=high/100, axis=1),
             color='gray', alpha=0.2)
         ax2.fill_between(
             x=[3, 4],
-            y1=df_temp_PiC.quantile(
-                q=sigmas_all[p]/100, axis=1).mean()*np.ones(2),
-            y2=df_temp_PiC.quantile(
-                q=sigmas_all[-(p+2)]/100, axis=1).mean()*np.ones(2),
+            y1=df_temp_PiC.quantile(q=low/100, axis=1).mean()*np.ones(2),
+            y2=df_temp_PiC.quantile(q=high/100, axis=1).mean()*np.ones(2),
             color='gray', alpha=0.2)
 
     ax1.plot(df_temp_PiC.index, df_temp_PiC.quantile(q=0.5, axis=1),
@@ -247,10 +242,10 @@ def plot_internal_variability_sample(
              color='xkcd:teal', alpha=0.7, ls='--')
     ax1.plot(df_temp_Obs.index, temp_Obs_IV,
              color='xkcd:teal', alpha=0.7, label=f'{gmt_id} median')
-    for p in sigmas:
+    for low, high in sigmas:
         ax2.fill_between(x=[1, 2],
-                         y1=np.percentile(temp_Obs_IV, p[0])*np.ones(2),
-                         y2=np.percentile(temp_Obs_IV, p[1])*np.ones(2),
+                         y1=np.percentile(temp_Obs_IV, low)*np.ones(2),
+                         y2=np.percentile(temp_Obs_IV, high)*np.ones(2),
                          color='xkcd:teal', alpha=0.2)
     ax2.plot([1, 2], np.percentile(temp_Obs_IV, 50)*np.ones(2),
              color='xkcd:teal', alpha=0.7)
@@ -283,6 +278,13 @@ def gwi_timeseries(ax, df_temp_Obs, df_temp_PiC, df_Results_ts,
     line_alpha = 0.7
     if sigmas == 'all':
         sigmas = df_Results_ts.columns.get_level_values('percentile').unique()
+    # The ranges, each low percentile paired with its high, and the median:
+    # sigmas lists the lows, the highs, then the median, e.g. ['5', '17',
+    # '83', '95', '50'] gives ranges ('5', '95') and ('17', '83'), median
+    # '50' (and ['50'] alone gives no ranges)
+    n_ranges = len(sigmas) // 2
+    ranges = list(zip(sigmas[:n_ranges], sigmas[-2::-1]))
+    median = sigmas[-1]
     # Shade the pre-industrial period
     ax.fill_between([1850, 1900], [-10, -10], [+10, +10],
                     color='#f4f2f1')
@@ -301,48 +303,45 @@ def gwi_timeseries(ax, df_temp_Obs, df_temp_PiC, df_Results_ts,
                     label=labels*'Reference Temp')
     # Plot the PiControl ensemble
     if df_temp_PiC is not None:
-        if len(sigmas) > 1:
-            for s in range(len(sigmas)//2):
-                # Plot the PiControl ensemble
-                ax.fill_between(
-                    df_temp_PiC.index,
-                    df_temp_PiC.quantile(q=float(sigmas[s])/100, axis=1),
-                    df_temp_PiC.quantile(q=float(sigmas[-(s+2)])/100, axis=1),
-                    color=plot_cols['PiC'], alpha=fill_alpha, linewidth=0.0)
+        for low, high in ranges:
+            ax.fill_between(
+                df_temp_PiC.index,
+                df_temp_PiC.quantile(q=float(low)/100, axis=1),
+                df_temp_PiC.quantile(q=float(high)/100, axis=1),
+                color=plot_cols['PiC'], alpha=fill_alpha, linewidth=0.0)
         ax.plot(df_temp_PiC.index, df_temp_PiC.quantile(q=0.5, axis=1),
                 color=plot_cols['PiC'], alpha=line_alpha,
                 label=labels*'CMIP6 piControl')
 
-    # Plot the GWI timeseries
+    # Plot the GWI timeseries: each variable's ranges as plumes, then its
+    # median as a line over them all
     if df_Results_ts is not None:
-        for s in range(max(len(sigmas)//2, 1)):  # max to enable 50% only
-            # Plot the GWI timeseries
+        # Each variable's linestyle: its own, if given one each
+        if isinstance(linestyle, dict):
+            linestyles = {var: linestyle.get(var, 'solid') for var in all_vars}
+        else:
+            linestyles = {var: linestyle for var in all_vars}
+        for low, high in ranges:
             for var in all_vars:
-
-                # Determine linestyle
-                if isinstance(linestyle, dict):
-                    ls = linestyle.get(var, 'solid')
-                else:
-                    ls = linestyle
-
-                # Because ROF (Gillett) method has different percentile results
-                # available for different variables (ie Tot only has 50th), check
-                # for each variable first whether to plot plume.
-                var_sigmas = df_Results_ts.iloc[\
+                # Because ROF (Gillett) method has different percentile
+                # results available for different variables (ie Tot only has
+                # 50th), check for each variable first whether to plot plume.
+                var_sigmas = df_Results_ts.iloc[
                     :, df_Results_ts.columns.get_level_values('variable') == var
                     ].columns.get_level_values('percentile').unique()
                 if (len(var_sigmas) > 1) and var in plume_vars:
                     ax.fill_between(
                         df_Results_ts.index,
-                        df_Results_ts.loc[:, (var, sigmas[s])].values,
-                        df_Results_ts.loc[:, (var, sigmas[-(s+2)])].values,
+                        df_Results_ts.loc[:, (var, low)].values,
+                        df_Results_ts.loc[:, (var, high)].values,
                         color=plot_cols[var], alpha=fill_alpha, linewidth=0.0,
-                        hatch=hatch, linestyle=ls)
-                ax.plot(df_Results_ts.index,
-                        df_Results_ts.loc[:, (var, sigmas[-1])].values,
-                        color=plot_cols[var], alpha=line_alpha,
-                        label=labels*var,
-                        linestyle=ls)
+                        hatch=hatch, linestyle=linestyles[var])
+        for var in all_vars:
+            ax.plot(df_Results_ts.index,
+                    df_Results_ts.loc[:, (var, median)].values,
+                    color=plot_cols[var], alpha=line_alpha,
+                    label=labels*var,
+                    linestyle=linestyles[var])
 
     if df_Results_ts is not None:
         end_tick = df_Results_ts.index[-1]
@@ -428,20 +427,16 @@ def draw_grouping_arrow(ax, vars_list, target, sources, y_offsets=None, line_y_o
         # Fraction = (idx - (-0.5)) / n_vars = (idx + 0.5) / n_vars
         return x0 + wi * ((idx + 0.5) / n_vars)
 
-    # Build lists for the loop
-    xcoords = []
-    ycoords = []
-    arrow_styles = []
-    
+    # The arrows to draw, each (start, end, style), in figure fractions
+    arrows = []
+
     # Target vertical line (Arrow pointing up to label)
     tx = get_x_fig(target)
     ty_start = y0 - y_offsets.get(target, 0.225)
     ty_line = y0 - line_y_offset
-    
-    xcoords.append([tx, tx])
-    ycoords.append([ty_start, ty_line])
-    arrow_styles.append('<-') # Arrow at start (top)
-    
+    # ... an arrow at its start (top)
+    arrows.append(((tx, ty_start), (tx, ty_line), '<-'))
+
     # Source vertical lines
     source_xs = []
     for src in sources:
@@ -450,29 +445,20 @@ def draw_grouping_arrow(ax, vars_list, target, sources, y_offsets=None, line_y_o
             source_xs.append(sx)
             sy_start = y0 - y_offsets.get(src, 0.225)
             sy_line = y0 - line_y_offset
-            
-            xcoords.append([sx, sx])
-            ycoords.append([sy_start, sy_line])
-            arrow_styles.append(']-') # Bracket at start (top)
-            
+            # ... a bracket at its start (top)
+            arrows.append(((sx, sy_start), (sx, sy_line), ']-'))
+
     # Horizontal line connecting sources and target
     if source_xs:
         all_x = source_xs + [tx]
-        min_x = min(all_x)
-        max_x = max(all_x)
-        
-        xcoords.append([min_x, max_x])
-        ycoords.append([ty_line, ty_line])
-        arrow_styles.append('-')
-    
+        arrows.append(((min(all_x), ty_line), (max(all_x), ty_line), '-'))
+
     # Draw
-    for i in range(len(xcoords)):
-        ax.annotate('',
-                    xy=(xcoords[i][1], ycoords[i][1]),
-                    xytext=(xcoords[i][0], ycoords[i][0]),
+    for start, end, style in arrows:
+        ax.annotate('', xy=end, xytext=start,
                     xycoords='figure fraction',
                     textcoords='figure fraction',
-                    arrowprops=dict(arrowstyle=arrow_styles[i],
+                    arrowprops=dict(arrowstyle=style,
                                     shrinkA=0, shrinkB=0,
                                     color='gainsboro',
                                     lw=1)

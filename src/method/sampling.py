@@ -90,20 +90,14 @@ def grid(axis_positions, axis_lengths):
     # The positions along each axis, in its compact type: four 1-D arrays
     positions = [np.asarray(drawn).astype(position_type(n_axis))
                  for drawn, n_axis in zip(axis_positions, axis_lengths)]
-    # The grid's shape: (len(params), len(erf), len(obs), len(pic))
-    shape = tuple(len(axis_positions) for axis_positions in positions)
-    # Each axis's positions, broadcast along the grid's other axes and
-    # flattened in C order, so pic varies fastest and params slowest. The
-    # broadcast makes no copy, and ravel copies in the compact type, so no
-    # int64 grid is ever made (25 GB for the complete ensemble): four (N,)
-    member_index = []
-    for axis, axis_positions in enumerate(positions):
-        # This axis's positions as a 4-D array, long along this axis only:
-        # e.g. (len(erf), 1, 1) after one leading 1 for erf
-        along_axis = axis_positions.reshape(
-            [-1 if other == axis else 1 for other in range(len(shape))])
-        member_index.append(np.broadcast_to(along_axis, shape).ravel())
-    return tuple(member_index)
+    # Each axis's positions spread over the whole grid, (len(params),
+    # len(erf), len(obs), len(pic)), with indexing='ij' so the axes keep
+    # their order; copy=False gives views, not four int64 grids (25 GB for
+    # the complete ensemble)
+    spread = np.meshgrid(*positions, indexing='ij', copy=False)
+    # Each flattened in C order, so pic varies fastest and params slowest,
+    # copied in its compact type: four (N,)
+    return tuple(axis_grid.ravel() for axis_grid in spread)
 
 
 def cube_samples_per_axis(ensemble_size, axis_lengths):
