@@ -518,45 +518,46 @@ def guide_data(study):
     """
     # The variable and definition shown: Ant and ANNUAL if the study has
     # them, else the first of each
-    definitions = list(study.errors['definition'].values)
+    definitions = list(study['errors']['definition'].values)
     definition = (SHOWN_DEFINITION if SHOWN_DEFINITION in definitions
                   else definitions[0])
-    variables = list(study.errors['output_variable'].values)
+    variables = list(study['errors']['output_variable'].values)
     variable = (GUIDE_VARIABLE if GUIDE_VARIABLE in variables
                 else variables[0])
     # ... and the design and size
-    design, n_members = guide_group(study.statistics)
+    design, n_members = guide_group(study['statistics'])
     group = f'{design}-{n_members}'
 
     # The group's runs: a boolean along run
-    in_group = ((study.errors['design'] == design)
-                & (study.errors['n_members'] == n_members)).values
+    in_group = ((study['errors']['design'] == design)
+                & (study['errors']['n_members'] == n_members)).values
     # One variable and definition's slice of an array along run, for the
     # group's runs
     def guide_slice(array):
         return (array.sel(definition=definition, output_variable=variable)
                 .isel(run=in_group))
     # Each seed's quantiles and errors: (seeds, percentile)
-    quantiles = guide_slice(study.quantiles)
-    errors = guide_slice(study.errors)
+    quantiles = guide_slice(study['quantiles'])
+    errors = guide_slice(study['errors'])
     # Each seed's W1: (seeds,)
     distances = guide_slice(
-        sampling_sensitivity.distribution_distance(study.errors)).values
+        sampling_sensitivity.distribution_distance(study['errors'])).values
     # The group's statistics at the guide percentile, from the study
-    statistics = study.statistics.sel(group=group, definition=definition,
-                                      output_variable=variable,
-                                      percentile=GUIDE_PERCENTILE)
+    statistics = study['statistics'].sel(group=group,
+                                         definition=definition,
+                                         output_variable=variable,
+                                         percentile=GUIDE_PERCENTILE)
 
     return GuideData(
         variable=variable,
         definition=definition,
         # The study year, e.g. 2025
-        year=int(study.quantiles['year'].sel(definition=definition)),
+        year=int(study['quantiles']['year'].sel(definition=definition)),
         group=group,
-        reference_label=study.reference_label,
+        reference_label=study['reference_label'],
         seeds=list(errors['seed'].values),
         levels=errors['percentile'].values,
-        reference=study.reference.sel(definition=definition,
+        reference=study['reference'].sel(definition=definition,
                                       output_variable=variable).values,
         quantiles=quantiles.values,
         errors=errors.values,
@@ -1001,10 +1002,11 @@ def shown_definition(study):
     study: one configuration's study (see sampling_sensitivity.folder_study)
     Returns (definition, year), e.g. ('ANNUAL', 2025).
     """
-    definitions = list(study.statistics['definition'].values)
+    definitions = list(study['statistics']['definition'].values)
     definition = (SHOWN_DEFINITION if SHOWN_DEFINITION in definitions
                   else definitions[0])
-    return definition, int(study.quantiles['year'].sel(definition=definition))
+    year = int(study['quantiles']['year'].sel(definition=definition))
+    return definition, year
 
 
 def shown_variables(statistics):
@@ -1139,11 +1141,11 @@ def figure_convergence(study, inputs, ensemble, variables, years):
     """
     # What is compared, and the definition shown (SHOWN_DEFINITION if the
     # study has it)
-    statistics, left_out = (study.compared_statistics,
-                             study.left_out_size)
+    statistics, left_out = (study['compared_statistics'],
+                             study['left_out_size'])
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = study.population
+    population = study['population']
     # The sizes studied, and the lines' sizes, a little beyond them
     sizes = np.unique(statistics['n_members'].values)
     line_sizes = np.geomspace(sizes.min() / 1.5, sizes.max() * 1.5, 200)
@@ -1222,7 +1224,7 @@ def figure_convergence(study, inputs, ensemble, variables, years):
         'The members each design needs, for each number of decimal places '
         'reported',
         f'{definition}, {year}: {", ".join(designs)}, {n_seeds} or more '
-        f'seeds per size, against {study.reference_label}.{left_note}\n'
+        f'seeds per size, against {study["reference_label"]}.{left_note}\n'
         'Dots: how close a run\'s pth temperature percentile gets to the '
         'true one, as 1.96 × RMS of its error across the seeds (95% of '
         'runs are within it). Dashed: fits falling as 1/√N\n'
@@ -1307,8 +1309,8 @@ def figure_error_profiles(study, inputs, ensemble, variables, years):
     fan out at the tails at every size: the tails settle last.
     """
     # What is compared, and the definition and variable shown
-    statistics, left_out = (study.compared_statistics,
-                             study.left_out_size)
+    statistics, left_out = (study['compared_statistics'],
+                             study['left_out_size'])
     definition, year = shown_definition(study)
     variable = (GUIDE_VARIABLE if GUIDE_VARIABLE in statistics[
         'output_variable'].values else statistics['output_variable'][0])
@@ -1322,8 +1324,9 @@ def figure_error_profiles(study, inputs, ensemble, variables, years):
     # Every run's errors for that variable and definition, over the
     # percentiles drawn: (run, percentile)
     low, high = sampling_sensitivity.W1_LEVELS
-    errors = study.errors.sel(definition=definition, output_variable=variable,
-                              percentile=slice(low, high))
+    errors = study['errors'].sel(definition=definition,
+                                 output_variable=variable,
+                                 percentile=slice(low, high))
     # The seeds per group, e.g. 5 (for the footer)
     n_seeds = int(statistics['n_seeds'].min())
 
@@ -1376,7 +1379,7 @@ def figure_error_profiles(study, inputs, ensemble, variables, years):
         'percentile',
         f'{variable}, {definition}, {year}: {", ".join(designs)}, '
         f'{n_seeds} or more seeds per size, against '
-        f'{study.reference_label}.{left_note}\n'
+        f'{study["reference_label"]}.{left_note}\n'
         'Thin: each seed\'s error, its pth temperature percentile less the '
         'reference\'s, as in figure 0 (b). Thick: their mean, the bias. '
         'Dark: zero error, the truth.\nWhere the mean sits off zero, the '
@@ -1562,11 +1565,11 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
     at QUANTILE_STEP 0.1), each a mean over ~10 sizes: negligible.
     """
     # What is compared, and the definition shown
-    statistics, left_out = (study.compared_statistics,
-                             study.left_out_size)
+    statistics, left_out = (study['compared_statistics'],
+                             study['left_out_size'])
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = study.population
+    population = study['population']
     # The definition, and the temperature percentiles drawn: (group,
     # output_variable, percentile)
     low, high = sampling_sensitivity.W1_LEVELS
@@ -1707,7 +1710,7 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
         fig, 0.1,
         'Where in the distribution the error lives, by design and size',
         f'{definition}, {year}: {", ".join(designs)}, {n_seeds} or more '
-        f'seeds per size, against {study.reference_label}.{left_note}\n'
+        f'seeds per size, against {study["reference_label"]}.{left_note}\n'
         'Each line: one size, N, from pale (smallest) to full (largest), '
         'its 1.96 × RMS across the seeds at every temperature percentile '
         '(95% of runs are within it).\nGrey lines: the error a value '
@@ -1751,7 +1754,7 @@ def mean_distances(study, statistics, definition):
     """
     # Each run's W1 in the definition shown: (run, output_variable)
     distances = sampling_sensitivity.distribution_distance(
-        study.errors.sel(definition=definition))
+        study['errors'].sel(definition=definition))
     # Each group's mean across its seeds: (output_variable,) each
     by_group = []
     for design, size in zip(statistics['design'].values,
@@ -1808,11 +1811,11 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
     much harder the tails are.
     """
     # What is compared, and the definition and variables shown
-    statistics, left_out = (study.compared_statistics,
-                             study.left_out_size)
+    statistics, left_out = (study['compared_statistics'],
+                             study['left_out_size'])
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = study.population
+    population = study['population']
     designs = list(dict.fromkeys(statistics['design'].values))
     # Each group's mean across seeds of W1: (group, output_variable)
     distances = mean_distances(study, statistics, definition)
@@ -1934,7 +1937,7 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
         'Which design, and how many members: the whole distribution, and '
         'each headline value',
         f'{definition}, {year}: {", ".join(designs)}, {n_seeds} or more '
-        f'seeds per size, against {study.reference_label}.{left_note}\n'
+        f'seeds per size, against {study["reference_label"]}.{left_note}\n'
         '(a) How far a typical run\'s whole distribution is from the truth: '
         'W1, its mean |error| over the temperature percentiles from 0.5 to '
         '99.5 (figure 0 (d)), the mean across the seeds.\nDashed: fits '
@@ -2037,10 +2040,10 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
     ensemble). If you need to report to d decimal places, you need roughly the
     L where the required variable's line falls below the line for d.
     """
-    definitions = list(guide.years['definition'].values)
+    definitions = list(guide['years']['definition'].values)
     output_variables = [variable for variable in SHOWN_VARIABLES
-                        if variable in guide.distance['output_variable']]
-    target_variable = guide.target[0] if guide.target else None
+                        if variable in guide['distance']['output_variable']]
+    target_variable = guide['target'][0] if guide['target'] else None
     # The lines' widths: the target's, heavier, the other variables', and
     # the random-draw guides' (dotted, thick enough for the colour to show)
     target_width, line_width, guide_width = 3.2, 1.5, 1.5
@@ -2048,10 +2051,10 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
     # Every value in the unit drawn: K, and for the rates K decade-1, the
     # unit warming rates are quoted in (the files' K year-1, x 10): along
     # definition
-    unit_scale = xr.where(guide.years['definition'] == 'RATES', 10, 1)
-    distance = guide.distance * unit_scale
-    largest_gap = guide.largest_gap * unit_scale
-    random_scale = guide.random_scale * unit_scale
+    unit_scale = xr.where(guide['years']['definition'] == 'RATES', 10, 1)
+    distance = guide['distance'] * unit_scale
+    largest_gap = guide['largest_gap'] * unit_scale
+    random_scale = guide['random_scale'] * unit_scale
     # The rows: each one's name, and its values, (size, definition,
     # output_variable)
     rows = [('Whole distribution:\nW1 (K)', distance),
@@ -2075,8 +2078,8 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
             scales = random_scale.sel(
                 output_variable=output_variables).values.ravel()
             drawn = np.concatenate([drawn,
-                                    scales / np.sqrt(guide.sizes[0]),
-                                    scales / np.sqrt(guide.sizes[-1])])
+                                    scales / np.sqrt(guide['sizes'][0]),
+                                    scales / np.sqrt(guide['sizes'][-1])])
         drawn = drawn[np.isfinite(drawn) & (drawn > 0)]
         # The row's y axis, shared by every definition: from the tolerance
         # just below the lowest value drawn (so the bottom edge is a
@@ -2098,7 +2101,7 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
                 # The first Ls' values: (size,)
                 line = values.sel(definition=definition,
                                   output_variable=variable)
-                ax.plot(guide.sizes, line, color=colour,
+                ax.plot(guide['sizes'], line, color=colour,
                         lw=target_width if is_target else line_width,
                         zorder=4 if is_target else 3)
                 # On the top row, the random draw's W1, c / sqrt(L),
@@ -2106,18 +2109,18 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
                 if row == 0:
                     scale = float(random_scale.sel(
                         definition=definition, output_variable=variable))
-                    ax.plot(guide.sizes, scale / np.sqrt(guide.sizes),
+                    ax.plot(guide['sizes'], scale / np.sqrt(guide['sizes']),
                             color=colour, lw=guide_width, ls=guide_style,
                             zorder=2)
                 # The target named at its line's right end
                 if is_target:
-                    ax.text(guide.sizes[-1], float(line[-1]), 'target  ',
+                    ax.text(guide['sizes'][-1], float(line[-1]), 'target  ',
                             ha='right', va='top', color=colour,
                             fontweight='bold', fontsize='small')
             # The axes: log-log, x marked at the powers of ten, y the row's
             ax.set_xscale('log')
             ax.set_yscale('log')
-            ax.set_xlim(guide.sizes[0], guide.sizes[-1])
+            ax.set_xlim(guide['sizes'][0], guide['sizes'][-1])
             ax.set_ylim(bottom, top)
             ax.xaxis.set_major_locator(LogLocator(base=10, numticks=20))
             # The reporting lines, unnamed: the axis's marks give their
@@ -2130,7 +2133,7 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
             # rates' unit)
             if row == 0:
                 unit = ' (K decade⁻¹)' if definition == 'RATES' else ''
-                year = int(guide.years.sel(definition=definition))
+                year = int(guide['years'].sel(definition=definition))
                 ax.set_title(f'{definition}, {year}{unit}',
                              fontsize='large', fontweight='bold',
                              color=TRUTH_COLOUR)
@@ -2143,13 +2146,13 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
              ha='center', fontweight='normal')
 
     # The title, and a plain-words summary under it
-    target_note = (f'stratified on {guide.target[0]} '
-                   f'({SHOWN_DEFINITION}, {guide.target[1]}), the heavy '
-                   'line' if guide.target else guide.method)
+    target_note = (f'stratified on {guide["target"][0]} '
+                   f'({SHOWN_DEFINITION}, {guide["target"][1]}), the heavy '
+                   'line' if guide['target'] else guide['method'])
     add_header(
         fig, 0.1,
-        f'How many of the release\'s {guide.n_release:,} members to take',
-        f'{guide.release} of {guide.parent}: {target_note}. Each line: '
+        f'How many of the release\'s {guide["n_release"]:,} members to take',
+        f'{guide["release"]} of {guide["parent"]}: {target_note}. Each line: '
         'how far the release\'s first L members are from the whole run '
         '(its parent), for one variable.\n'
         'Top: the whole distribution, W1 (the mean gap between their '
@@ -2163,7 +2166,7 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
     entries = [(plt.Line2D([], [], color=plot_style.VAR_COLOURS.get(
                     variable, TRUTH_COLOUR), lw=line_width), variable)
                for variable in output_variables]
-    if guide.target:
+    if guide['target']:
         entries.append((plt.Line2D([], [], color=TRUTH_COLOUR,
                                    lw=target_width),
                         'Stratification target'))
@@ -2174,10 +2177,10 @@ def figure_release_guidance(guide, inputs, ensemble, variables, years):
     add_key(fig, entries, y=0.065, ncol=len(entries))
     # The configuration, at the foot
     gr.add_configuration_text(fig, inputs, ensemble, variables, years,
-                              extra=f'Release: {guide.parent} '
-                              f'{guide.release}')
+                              extra=f'Release: {guide["parent"]} '
+                              f'{guide["release"]}')
     return save_sampling_figure(
-        fig, f'ReleaseGuidance-{guide.parent}-{guide.release}', inputs,
+        fig, f'ReleaseGuidance-{guide["parent"]}-{guide["release"]}', inputs,
         ensemble, variables, years)
 
 

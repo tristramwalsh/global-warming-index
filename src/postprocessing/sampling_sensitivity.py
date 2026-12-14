@@ -301,7 +301,6 @@ isn't written: it follows from these (design_members_needed), and figure
 """
 import os
 import re
-import types
 
 import numpy as np
 import pandas as pd
@@ -958,9 +957,9 @@ def folder_study(folder, configuration):
         its configuration, for the notes, e.g. '<inputs>,
         ENSEMBLE-MEMBER--ERF-all_GMT-all, VARIABLES--GHG-Nat-OHF,
         REGRESSED-YEARS--1850-2025'
-    Returns a SimpleNamespace, or None (with a note) if the folder's runs
-    are all the same design and the same size (plain repeats), or it has no
-    quantile files:
+    Returns a dict, or None (with a note) if the folder's runs are all the
+    same design and the same size (plain repeats), or it has no quantile
+    files:
     - samples: the runs (see read_samples)
     - quantiles, errors: every run's quantiles and errors (see
       study_quantiles, error_statistics)
@@ -1009,11 +1008,11 @@ def folder_study(folder, configuration):
 
     print(f'Sampling sensitivity for {configuration}: {len(samples)} runs, '
           f'{len(groups)} (design, N) groups, against {reference_label}')
-    return types.SimpleNamespace(
-        samples=samples, quantiles=quantiles, errors=errors,
-        reference=reference, reference_label=reference_label, exact=exact,
-        statistics=statistics, compared_statistics=compared,
-        left_out_size=left_out, population=population, table=table)
+    return {'samples': samples, 'quantiles': quantiles, 'errors': errors,
+            'reference': reference, 'reference_label': reference_label,
+            'exact': exact, 'statistics': statistics,
+            'compared_statistics': compared, 'left_out_size': left_out,
+            'population': population, 'table': table}
 
 
 def configuration_folders():
@@ -1075,7 +1074,7 @@ def calculate_sampling_sensitivity():
                                     results_layout.AGGREGATED_FOLDER)
         os.makedirs(out_folder, exist_ok=True)
         results_layout.write_csv(
-            study.table,
+            study['table'],
             f'{out_folder}GWI_headlines-sampling-error_{configuration}.csv')
         studies[key] = study
     return studies
@@ -1152,7 +1151,7 @@ def release_guide(folder, members_name, last_regressed_year):
         file, with a RELEASE--<release> field
     last_regressed_year:
         the end of the regressed years, e.g. 2025
-    Returns a SimpleNamespace, or None if the parent has no quantile file
+    Returns a dict, or None if the parent has no quantile file
     (QUANTILE_STEP none) or no definition has a study year:
     - release: the release field, e.g. 'stratified-Ant2025-1000'
     - parent: the parent's design, N and seed, e.g. 'latin-6000000-seed42'
@@ -1225,19 +1224,19 @@ def release_guide(folder, members_name, last_regressed_year):
         target = (variable, int(year))
     definitions = xr.DataArray(list(years), dims='definition',
                                name='definition')
-    return types.SimpleNamespace(
-        release=release,
-        parent=(f'{parent.attrs["sampling_design"]}-'
-                f'{parent.attrs["ensemble_size"]}-seed{parent.attrs["seed"]}'),
-        method=method, target=target, n_release=n_release,
-        years=xr.DataArray(list(years.values()),
-                           coords=[definitions]),
-        sizes=sizes,
-        distance=xr.concat(distances, definitions).transpose(
+    return {
+        'release': release,
+        'parent': (f'{parent.attrs["sampling_design"]}-'
+                   f'{parent.attrs["ensemble_size"]}-'
+                   f'seed{parent.attrs["seed"]}'),
+        'method': method, 'target': target, 'n_release': n_release,
+        'years': xr.DataArray(list(years.values()), coords=[definitions]),
+        'sizes': sizes,
+        'distance': xr.concat(distances, definitions).transpose(
             'size', 'definition', 'output_variable'),
-        largest_gap=xr.concat(gaps, definitions).transpose(
+        'largest_gap': xr.concat(gaps, definitions).transpose(
             'size', 'definition', 'output_variable'),
-        random_scale=xr.concat(scales, definitions))
+        'random_scale': xr.concat(scales, definitions)}
 
 
 def calculate_release_guides():
@@ -1262,7 +1261,7 @@ def calculate_release_guides():
                          if guide is not None]
         if folder_guides:
             print(f'Release guidance for {configuration}: '
-                  + ', '.join(f'{guide.parent} {guide.release}'
+                  + ', '.join(f'{guide["parent"]} {guide["release"]}'
                               for guide in folder_guides))
             guides[key] = folder_guides
     return guides
