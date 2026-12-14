@@ -1,7 +1,6 @@
 """The base figures drawn by combine_results_iterations.py for each set of
-inputs, member selection and regressed range: timeseries, rates, iteration
-comparison, SPM2 and waterfall bar plots, priors, ERFs, piControl and the
-timeseries animation.
+inputs, member selection and regressed range: timeseries, rates, SPM2 and
+waterfall bar plots, priors, ERFs, piControl and the timeseries animation.
 """
 import numpy as np
 import matplotlib.pyplot as plt
@@ -12,7 +11,6 @@ import src.plotting.graphing as gr
 import src.postprocessing.results_layout as results_layout
 import src.method.variables as variables
 import src.method.warming_definitions as warming_definitions
-import src.postprocessing.iteration_averaging as iteration_averaging
 import src.postprocessing.results_reading as results_reading
 
 
@@ -214,110 +212,6 @@ def figure_rates(reg_range, df_rates, scen, ens, reg_vars,
                  f'VARIABLES--{reg_vars}/' +
                  f'REGRESSED-YEARS--{reg_range}/')
     file_name = (f'Rates_{scen}_' +
-                 f'ENSEMBLE-MEMBER--{ens}_' +
-                 f'VARIABLES--{reg_vars}_' +
-                 f'REGRESSED-YEARS--{reg_range}.png')
-    return gr.save_and_close_figure(fig, plot_path, file_name)
-
-
-def figure_iteration_comparison(reg_range, df_avg, scen, ens, reg_vars,
-                                params
-                                ):
-    """Plot the spread between repeat iterations of the sampling.
-
-    Each GWI run subsamples the full ensemble, so repeat iterations of the
-    same configuration differ slightly. The left panel shows each iteration
-    against the ensemble-size-weighted average of all of them; the right panel
-    shows each iteration minus that average, which is the sampling variance.
-
-    df_avg is the range's averaged timeseries; its iterations are read from
-    ITERATIONS_FOLDER. Returns the saved figure's path, or None where the
-    range has fewer than two iterations.
-
-    In the pipeline: overarching_base_result_plotter runs it in a pool, once
-    per regressed range, on the same tasks as figure_timeseries.
-
-    Replaces a version that took the whole results_dfs; see
-    figure_timeseries.
-    """
-    dict_iterations, _ = iteration_averaging.load_iteration_dfs(
-        reg_range, 'timeseries-summary-ANNUAL', scen, ens, reg_vars)
-
-    # The comparison is only meaningful where a configuration has been run
-    # more than once.
-    if len(dict_iterations) < 2:
-        return None
-
-    # Compare only the major variables, as including the sub-variables makes
-    # the spread hard to read.
-    major_vars = reg_vars.split('-')
-    major_vars.extend(variables.extra_vars(major_vars))
-    plot_vars = [v for v in major_vars
-                 if v in df_avg.columns.get_level_values(0)]
-
-    # Draw the median last, so that it sits on top of the outer percentiles
-    # and provides the solid handle that overall_legend keeps for each label.
-    percentiles = ['5', '95', '50']
-
-    fig = plt.figure(figsize=(15, 8))
-    ax1 = plt.subplot2grid(shape=(1, 2), loc=(0, 0), rowspan=1, colspan=1)
-    ax2 = plt.subplot2grid(shape=(1, 2), loc=(0, 1), rowspan=1, colspan=1)
-
-    for var in plot_vars:
-        for pct in percentiles:
-            # Emphasise the median over the 5th and 95th percentiles.
-            alpha = 1 if pct == '50' else 0.5
-
-            # Label every line with just its variable or 'Average', so that
-            # the legend holds one entry per variable rather than one per
-            # iteration; overall_legend removes the duplicates.
-            for iteration in sorted(dict_iterations.keys()):
-                df_iter = dict_iterations[iteration]
-                ax1.plot(df_iter.index, df_iter[(var, pct)],
-                         color=params['colours'][var], alpha=alpha,
-                         linewidth=0.8, label=var)
-                ax2.plot(df_iter.index,
-                         df_iter[(var, pct)] - df_avg[(var, pct)],
-                         color=params['colours'][var], alpha=alpha,
-                         linewidth=0.8, label=var)
-
-            ax1.plot(df_avg.index, df_avg[(var, pct)],
-                     color='black', alpha=alpha,
-                     linewidth=0.8, label='Average')
-
-    ax2.axhline(0, color='darkslategray', linestyle='--', linewidth=0.8)
-
-    ax1.set_ylabel('Iteration results, ⁰C')
-    ax1.set_title('Individual iterations against their average\n'
-                  '5th, 50th, 95th percentiles')
-    ax2.set_ylabel('Iteration minus average, ⁰C')
-    ax2.set_title('Difference between iterations and average\n'
-                  '5th, 50th, 95th percentiles')
-
-    for ax in (ax1, ax2):
-        ax.set_xlim(df_avg.index.min(), df_avg.index.max())
-
-    gr.overall_legend(fig, 'lower center', 7)
-
-    # Add title
-    fig.text(ax1.get_position().x0, ax1.get_position().y1+0.06,
-             'Comparison of Repeat Sampling Iterations',
-             ha='left',
-             fontsize=plt.rcParams['axes.titlesize'],
-             fontweight='bold'
-             )
-
-    # Add configuration text
-    gr.add_configuration_text(
-        fig, scen, ens, reg_vars, reg_range,
-        extra=f'Iterations: {len(dict_iterations)}')
-
-    plot_path = (f'{results_layout.PLOT_FOLDER}iterations/' +
-                 f'{scen}/' +
-                 f'ENSEMBLE-MEMBER--{ens}/' +
-                 f'VARIABLES--{reg_vars}/' +
-                 f'REGRESSED-YEARS--{reg_range}/')
-    file_name = (f'Compare-Iterations_{scen}_' +
                  f'ENSEMBLE-MEMBER--{ens}_' +
                  f'VARIABLES--{reg_vars}_' +
                  f'REGRESSED-YEARS--{reg_range}.png')

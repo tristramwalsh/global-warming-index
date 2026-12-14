@@ -117,11 +117,10 @@ def overarching_base_result_plotter(
 ):
     """Draw the base figures of every scenario, selection and variable set.
 
-    For each, draws the GWI timeseries, rates, iteration comparison, SPM2 and
-    waterfall figures for the regressed ranges ranges_to_plot chooses, and
-    the gif, priors, ERF and piControl figures where there is something to
-    draw. Saves
-    them under PLOT_FOLDER, and returns nothing.
+    For each, draws the GWI timeseries, rates, SPM2 and waterfall figures
+    for the regressed ranges ranges_to_plot chooses, and the gif, priors,
+    ERF and piControl figures where there is something to draw. Saves them
+    under PLOT_FOLDER, and returns nothing.
 
     In the pipeline: step 3 of the script, after the averaged results are
     loaded. Each per-range figure type runs in its own pool, in parallel
@@ -246,33 +245,6 @@ def overarching_base_result_plotter(
                 if gif_toggle and len(valid_ranges_ts) > 1:
                     figures_base.figure_gif_animation(
                         plot_names, scen, ens, reg_vars, valid_ranges_ts)
-
-                ###############################################################
-                # 2b. Plot Comparison of Repeat Sampling Iterations
-
-                # Add a toggle, because this is a diagnostic of the sampling
-                # variance rather than a result. The figure is skipped
-                # automatically where a configuration has only one iteration.
-                # It draws each range's averaged timeseries against that
-                # range's iterations, so it takes the same ranges and tasks
-                # as the timeseries figures above.
-                iteration_comparison_toggle = True
-                if iteration_comparison_toggle and valid_ranges_ts:
-                    ending = figure_selection.describe_ranges(valid_ranges_ts)
-                    print('        Plotting figure_iteration_comparison: '
-                          '1 figure per regressed range with more '
-                          'than one iteration, for '
-                          f'{len(valid_ranges_ts)} regressed range/s '
-                          f'ending {ending}; '
-                          'in parallel on '
-                          f'{compute_resources.n_workers()} worker/s')
-                    compute_resources.run_in_pool(
-                        functools.partial(
-                            figures_base.figure_iteration_comparison,
-                            scen=scen, ens=ens, reg_vars=reg_vars,
-                            params=params
-                            ),
-                        tasks_ts)
 
                 ###############################################################
                 # 3. Plot Priors Timeseries

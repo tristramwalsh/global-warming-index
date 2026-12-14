@@ -104,9 +104,9 @@ def ranges_to_plot(ens, reg_ranges, plot_every=None):
 
     In the pipeline: overarching_base_result_plotter calls it once for each
     selection and set of regressed variables, and draws every base figure --
-    timeseries, rates, iteration comparison, SPM2 and waterfall -- for the
-    ranges it returns only. The historical-only figures do not use it, and
-    are drawn for every selection.
+    timeseries, rates, SPM2 and waterfall -- for the ranges it returns only.
+    The historical-only figures do not use it, and are drawn for every
+    selection.
 
     Replaces toggle_single_timeseries (see ensemble_is_plotted). This is
     better because every base figure is thinned the same way, which takes a

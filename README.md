@@ -492,7 +492,7 @@ And for each selection as a whole:
 - `Historical_delta_contributions_*` = the sources of the change in the GWI from each year to the next
 - `Projected_warming_in_<year>_*` = the projected warming constrained by the final regressed range
 
-Alongside these, `plots/<tag>/iterations/` holds `Compare-Iterations_*` figures showing the spread between repeat iterations (only where there are two or more), `plots/<tag>/sampling/` the sampling-sensitivity figures of size studies (see Sampling Sensitivity above), `plots/<tag>/erfs/` and `plots/<tag>/priors/` the ERF and prior timeseries, and `plots/<tag>/picontrol/` two diagnostic figures of the piControl segments used for internal variability, against a rough estimate of the observed internal variability: `piControl_Selected_Segments_*` (running means) and `piControl_Internal_Variability_Distribution_*`.
+Alongside these, `plots/<tag>/sampling/` the sampling-sensitivity figures of size studies (see Sampling Sensitivity above), `plots/<tag>/erfs/` and `plots/<tag>/priors/` the ERF and prior timeseries, and `plots/<tag>/picontrol/` two diagnostic figures of the piControl segments used for internal variability, against a rough estimate of the observed internal variability: `piControl_Selected_Segments_*` (running means) and `piControl_Internal_Variability_Distribution_*`.
 
 ##### 2.4.5. Data Inputs
 
