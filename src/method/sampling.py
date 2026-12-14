@@ -16,16 +16,20 @@ along the member axis (see src/method/members.py).
 
 The designs (DESIGNS), each treating the four sources alike:
 
-    cube   every combination of a random subset of each source, k members
-           of each (or all of a source with fewer than k)
-    mc     N members drawn independently: each member's position along
-           each axis drawn uniformly, with replacement (Monte Carlo)
     latin  N members in which every position along each axis is used
            equally often (to within one), the axes paired at random (a
            Latin hypercube over the four axes), and no member is used
            twice until every member has been used once: the complete
            ensemble when N is its size, A, and beyond it, every member
-           ⌊N / A⌋ or ⌈N / A⌉ times
+           ⌊N / A⌋ or ⌈N / A⌉ times. The default: for the same N it has
+           the smallest error (the sampling study, figures 1-4 of
+           src/plotting/figures_sampling.py)
+    mc     N members drawn independently: each member's position along
+           each axis drawn uniformly, with replacement (Monte Carlo)
+    cube   for comparison only: every combination of a random subset of
+           each source, k members of each (or all of a source with fewer
+           than k). For the same N its error is far larger than latin's
+           or mc's, as only k members of each source are ever used
     all    every member of the complete ensemble: no sampling error, and
            the same members every time
 
@@ -606,8 +610,8 @@ def describe_coverage(member_index, axis_lengths):
 
 # The designs, by the name --sampling-design takes
 DESIGNS = {
-    'cube': cube,
-    'mc': mc,
     'latin': latin,
+    'mc': mc,
+    'cube': cube,
     'all': all_members,
 }

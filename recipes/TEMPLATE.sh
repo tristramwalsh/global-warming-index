@@ -81,12 +81,13 @@ RECIPE_END_REGRESS=2025
 #   latin   N members using every member of each source equally often, the
 #           sources paired at random (a Latin hypercube), and no member
 #           drawn twice until every member has been: at N = the complete
-#           ensemble's size it is the complete ensemble
+#           ensemble's size it is the complete ensemble. The default to
+#           use: for the same N it has the smallest error
 #   mc      N members drawn independently from the complete ensemble,
 #           with replacement (Monte Carlo)
-#   cube    every combination of k random members of each source, with the
-#           largest k that keeps it within N (so it can fall short of N);
-#           earlier GWI releases used a cube that kept every parameter set
+#   cube    for comparison only: every combination of k random members of
+#           each source, with the largest k that keeps it within N (so it
+#           can fall short of N).
 #   all     every member of the complete ensemble: no sampling error, the
 #           same every time; needs a large-memory node for IGCC-sized
 #           datasets (see the README's Memory and Computing Resources)
@@ -149,7 +150,7 @@ RECIPE_VARS=GHG,OHF,Nat
 # variables (e.g. GHG = CO2 + CH4 + N2O + F-gases).
 # e.g. y
 # e.g. n
-RECIPE_INCLUDE_SUB_VARS=n
+RECIPE_INCLUDE_SUB_VARS=y
 
 # Select the input datasets. The ERFs and the reference temperatures (GMT) are
 # chosen separately: one of each per gwi.py run.
@@ -256,7 +257,7 @@ RECIPE_PICONTROL_DATASET=CMIP6
 RECIPE_COMMITTED=n
 
 # Select truncation range
-RECIPE_TRUNCATION=1850-2050
+RECIPE_TRUNCATION=1850-2025
 
 # The warming definitions to give: at least one. Each gets its own summary
 # timeseries CSV (GWI_timeseries-summary-<DEFINITION>), covering
