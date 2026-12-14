@@ -68,11 +68,8 @@ How the functions connect:
       draw_slice_panel         (c)
       draw_distance_panel      (d)
     figure_convergence       figure 1
-      compared_statistics      the (design, N) groups figures 1-4 compare
       shown_definition         the definition and year figures 1 and 3 show
       shown_variables          ... and their variables
-      complete_ensemble_size   A, the complete ensemble's members
-      fit_population           the population a fitted design draws from
       draw_convergence_panel   one variable's error against N (figures 1, 4)
       write_fit_comparison     mc against latin, from the fits
       size_label               an ensemble size, as a label
@@ -89,8 +86,6 @@ How the functions connect:
                                a fitted design's c at every percentile
     figure_design_comparison  figure 4
       mean_distances           (a): each group's mean across seeds of W1
-      members_needed_by_percentile
-                               (b): the N a design needs at every p
     Shared by every sampling figure, so they look and read alike:
       seed_styles              how each seed is drawn (picked out, or grey)
       draw_seed_dot            one seed's error at one percentile, as a dot
@@ -194,13 +189,10 @@ DESIGN_COLOURS = {'latin': '#5a7fbf', 'mc': '#c4703c', 'cube': '#3f9a78'}
 #   dashed, like figure 0's 1.96 x RMS window
 DESIGN_LINE = '--'
 #   ... a design not listed: the guides' grey
-#   ... the designs whose error falls as 1/sqrt(N), each drawn in figure 1
-#   as a fitted line, c sqrt(1/N - 1/A), and how each draws its members,
-#   which sets A (sampling_sensitivity's HOW THE ERROR FALLS, step 2):
-#   without replacement, A is the complete ensemble, where the error
-#   reaches zero (latin); with it, A is infinite (mc). Others (cube, whose
-#   error falls far slower) have their dots joined instead
-ROOT_N_DESIGNS = {'latin': 'without replacement', 'mc': 'with replacement'}
+#   ... the designs whose error falls as 1/sqrt(N), each drawn in figures
+#   1 and 4 as a fitted line, c sqrt(1/N - 1/A); others (cube) have their
+#   dots joined instead (see sampling_sensitivity.ROOT_N_DESIGNS)
+ROOT_N_DESIGNS = sampling_sensitivity.ROOT_N_DESIGNS
 #   ... the two compared in each panel of figure 1, the second's fitted
 #   error as a multiple of the first's
 COMPARED_DESIGNS = ('latin', 'mc')
@@ -986,31 +978,6 @@ def figure_reading_guide(study, inputs, ensemble, variables, years):
                                 years)
 
 
-def compared_statistics(study):
-    """The (design, N) groups the design-comparison figures (1-4) show.
-
-    study: one configuration's study (see sampling_sensitivity.folder_study)
-    Returns (statistics, left_out):
-        statistics: the study's statistics (see
-            sampling_sensitivity.error_statistics) for every group but the
-            reference's own: not the `all` run, and, if the reference is
-            relative (the mean of the runs at the largest N), not the
-            groups at that N, which are part of it and so look closer to
-            it than they are
-        left_out: that largest N if its groups were left out, else None
-    """
-    statistics = study.statistics
-    # Not the `all` run, the reference: a boolean along group
-    is_compared = (statistics['design']
-                   != sampling_sensitivity.REFERENCE_DESIGN)
-    left_out = None
-    # ... nor, with a relative reference, the groups it's made of
-    if not study.exact:
-        left_out = int(statistics['n_members'].max())
-        is_compared = is_compared & (statistics['n_members'] < left_out)
-    return statistics.isel(group=is_compared.values), left_out
-
-
 def size_label(n_members):
     """An ensemble size as a label: 3,000 or 30,000 in full, a million or
     more as 1e6."""
@@ -1037,28 +1004,6 @@ def shown_variables(statistics):
     the statistics have."""
     return [variable for variable in SHOWN_VARIABLES
             if variable in statistics['output_variable'].values]
-
-
-def complete_ensemble_size(study):
-    """A, the complete ensemble's members: the size of the study's `all`
-    run; infinite without one (the errors are then relative, and no design
-    reaches zero)."""
-    if not study.exact:
-        return np.inf
-    # The `all` run's group: a boolean along group
-    is_all = (study.statistics['design'].values
-              == sampling_sensitivity.REFERENCE_DESIGN)
-    return float(study.statistics['n_members'].values[is_all][0])
-
-
-def fit_population(design, population):
-    """The population a fitted design (ROOT_N_DESIGNS) draws from, for
-    sampling_sensitivity.root_n_scale: the complete ensemble, A, if it
-    draws without replacement (its error reaches zero there); infinite if
-    with (its error at N = A is still that of A random draws)."""
-    if ROOT_N_DESIGNS[design] == 'without replacement':
-        return population
-    return np.inf
 
 
 def draw_convergence_panel(ax, error, line_sizes, population):
@@ -1094,7 +1039,7 @@ def draw_convergence_panel(ax, error, line_sizes, population):
                     zorder=3)
             continue
         # A fitted design: the population it draws from
-        drawn_from = fit_population(design, population)
+        drawn_from = sampling_sensitivity.fit_population(design, population)
         # Its line, c sqrt(1/N - 1/A), over the sizes up to A (where,
         # without replacement, it reaches 0)
         scale = sampling_sensitivity.root_n_scale(sizes, values, drawn_from)
@@ -1148,7 +1093,8 @@ def figure_convergence(study, inputs, ensemble, variables, years):
     WHEN IT'S DRAWN: for every size study, like figure 0. It needs about 20
     seeds per (design, N) to be steady, and `all` for errors against the
     truth; without `all` the errors are relative to the mean of the
-    largest N, whose groups are then left out (see compared_statistics).
+    largest N, whose groups are then left out (see
+    sampling_sensitivity.compared_groups).
 
     WHAT IT SHOWS: SHOWN_DEFINITION (the single year's value) at its
     study year.
@@ -1185,10 +1131,11 @@ def figure_convergence(study, inputs, ensemble, variables, years):
     """
     # What is compared, and the definition shown (SHOWN_DEFINITION if the
     # study has it)
-    statistics, left_out = compared_statistics(study)
+    statistics, left_out = (study.compared_statistics,
+                             study.left_out_size)
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = complete_ensemble_size(study)
+    population = study.population
     # The sizes studied, and the lines' sizes, a little beyond them
     sizes = np.unique(statistics['n_members'].values)
     line_sizes = np.geomspace(sizes.min() / 1.5, sizes.max() * 1.5, 200)
@@ -1326,9 +1273,10 @@ def figure_error_profiles(study, inputs, ensemble, variables, years):
     Returns the saved figure's path.
 
     WHEN IT'S DRAWN: for every size study, like figures 0, 1 and 3, with
-    the same groups (see compared_statistics). It needs several seeds per
-    (design, N), and `all` to show a bias against the truth (with a
-    relative reference, a bias every run shares can't be seen).
+    the same groups (see sampling_sensitivity.compared_groups). It needs
+    several seeds per (design, N), and `all` to show a bias against the
+    truth (with a relative reference, a bias every run shares can't be
+    seen).
 
     WHAT IT SHOWS: GUIDE_VARIABLE (Ant) in SHOWN_DEFINITION (the single
     year's value) at its study year.
@@ -1351,7 +1299,8 @@ def figure_error_profiles(study, inputs, ensemble, variables, years):
     fan out at the tails at every size: the tails settle last.
     """
     # What is compared, and the definition and variable shown
-    statistics, left_out = compared_statistics(study)
+    statistics, left_out = (study.compared_statistics,
+                             study.left_out_size)
     definition, year = shown_definition(study)
     variable = (GUIDE_VARIABLE if GUIDE_VARIABLE in statistics[
         'output_variable'].values else statistics['output_variable'][0])
@@ -1469,7 +1418,7 @@ def fitted_scale_by_percentile(statistics, design, population):
     statistics: the groups' statistics for one variable and definition:
         (group, percentile)
     design: one of ROOT_N_DESIGNS
-    population: A (see complete_ensemble_size)
+    population: A (see sampling_sensitivity.complete_ensemble_size)
     Returns c at every percentile, in K, (percentile,).
     """
     # The design's groups: along group
@@ -1482,7 +1431,7 @@ def fitted_scale_by_percentile(statistics, design, population):
         'group', 'percentile').values
     # One fit at each percentile
     return sampling_sensitivity.root_n_scale(
-        sizes, error, fit_population(design, population))
+        sizes, error, sampling_sensitivity.fit_population(design, population))
 
 
 def draw_rms_by_percentile_panel(ax, statistics, design):
@@ -1518,7 +1467,7 @@ def members_ratio_by_percentile(statistics, population):
 
     statistics: the groups' statistics for one variable and definition:
         (group, percentile)
-    population: A (see complete_ensemble_size)
+    population: A (see sampling_sensitivity.complete_ensemble_size)
     Returns the multiple at every percentile, (percentile,), e.g. 3.1.
 
     At each percentile, each design's c comes from its own fit across the
@@ -1572,7 +1521,7 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
     Returns the saved figure's path.
 
     WHEN IT'S DRAWN: for every size study, like figures 0 and 1, with the
-    same groups as figure 1 (see compared_statistics).
+    same groups as figure 1 (see sampling_sensitivity.compared_groups).
 
     WHAT IT SHOWS: SHOWN_DEFINITION (the single year's value) at its
     study year.
@@ -1605,10 +1554,11 @@ def figure_error_by_percentile(study, inputs, ensemble, variables, years):
     at QUANTILE_STEP 0.1), each a mean over ~10 sizes: negligible.
     """
     # What is compared, and the definition shown
-    statistics, left_out = compared_statistics(study)
+    statistics, left_out = (study.compared_statistics,
+                             study.left_out_size)
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = complete_ensemble_size(study)
+    population = study.population
     # The definition, and the temperature percentiles drawn: (group,
     # output_variable, percentile)
     low, high = sampling_sensitivity.W1_LEVELS
@@ -1776,7 +1726,7 @@ def mean_distances(study, statistics, definition):
     (design, N) group and variable.
 
     study: the study (see sampling_sensitivity.folder_study)
-    statistics: the groups compared (see compared_statistics)
+    statistics: the groups compared (see sampling_sensitivity.compared_groups)
     definition: the definition shown
     Returns a DataArray (group, output_variable), in K, with each group's
     design and n_members along group, as the statistics'.
@@ -1806,39 +1756,6 @@ def mean_distances(study, statistics, definition):
         design=statistics['design'], n_members=statistics['n_members'])
 
 
-def members_needed_by_percentile(error, design, tolerance, population):
-    """Figure 4 (b)'s numbers: the N a design needs at every temperature
-    percentile, from its fit for latin and mc (ROOT_N_DESIGNS; see
-    sampling_sensitivity.fitted_members_needed), as figure 1 draws them;
-    read off its sizes either side for any other design (cube; see
-    sampling_sensitivity.members_needed), as figure 1 joins its dots.
-
-    error: the design's 1.96 x RMS for one variable, (group, percentile),
-        with n_members along group
-    design: the design
-    tolerance: the error to reach, in K
-    population: A (see complete_ensemble_size)
-    Returns the N needed at each percentile, (percentile,); for a design
-    read off, 0 where the smallest size meets it, inf where the largest
-    doesn't.
-    """
-    # The design's sizes and errors, smallest N first: (sizes,) and
-    # (sizes, percentile)
-    error = error.sortby('n_members').transpose('group', 'percentile')
-    sizes = error['n_members'].values
-    # A fitted design: its c at every percentile, and the N it gives
-    if design in ROOT_N_DESIGNS:
-        drawn_from = fit_population(design, population)
-        scale = sampling_sensitivity.root_n_scale(sizes, error.values,
-                                                  drawn_from)
-        return sampling_sensitivity.fitted_members_needed(
-            scale, tolerance, drawn_from)
-    # Any other: read off at each percentile in turn
-    return np.array([
-        sampling_sensitivity.members_needed(sizes, at_level, tolerance)
-        for at_level in error.values.T])
-
-
 def figure_design_comparison(study, inputs, ensemble, variables, years):
     """Figure 4: the decision figure. How far each design's whole
     distribution is from the truth as N grows, and the N each design needs
@@ -1851,8 +1768,8 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
     Returns the saved figure's path.
 
     WHEN IT'S DRAWN: for every size study, like figures 0-3, with the same
-    groups (see compared_statistics). It needs about 20 seeds per (design,
-    N), and `all` for errors against the truth.
+    groups (see sampling_sensitivity.compared_groups). It needs about 20
+    seeds per (design, N), and `all` for errors against the truth.
 
     WHAT IT SHOWS: SHOWN_DEFINITION (the single year's value) at its study
     year. Columns: the variables (SHOWN_VARIABLES the study has), named
@@ -1873,7 +1790,7 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
         from the 1/sqrt(N) fits for latin and mc, as figure 1 (hollow
         where that is beyond the sizes it ran); read off its dots between
         the sizes either side for cube (see
-        members_needed_by_percentile); through
+        sampling_sensitivity.design_members_needed); through
         them, faint, the same at every percentile from 0.5 to 99.5. A
         triangle at the left edge: below the axis (met by the smallest
         size, for cube); at the right: beyond it (not met by the largest,
@@ -1883,10 +1800,11 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
     much harder the tails are.
     """
     # What is compared, and the definition and variables shown
-    statistics, left_out = compared_statistics(study)
+    statistics, left_out = (study.compared_statistics,
+                             study.left_out_size)
     definition, year = shown_definition(study)
     output_variables = shown_variables(statistics)
-    population = complete_ensemble_size(study)
+    population = study.population
     designs = list(dict.fromkeys(statistics['design'].values))
     # Each group's mean across seeds of W1: (group, output_variable)
     distances = mean_distances(study, statistics, definition)
@@ -1955,8 +1873,10 @@ def figure_design_comparison(study, inputs, ensemble, variables, years):
             design_error = error.sel(output_variable=variable).isel(
                 group=is_design)
             # The N needed at every percentile: (percentile,)
-            n_needed = members_needed_by_percentile(
-                design_error, design, NEEDED_TOLERANCE, population)
+            n_needed = sampling_sensitivity.design_members_needed(
+                design_error['n_members'].values,
+                design_error.transpose('group', 'percentile').values,
+                design, NEEDED_TOLERANCE, population)
             # ... faint, broken where it's off the axis (0 or inf
             # included), rather than jumping to an edge
             levels = design_error['percentile'].values

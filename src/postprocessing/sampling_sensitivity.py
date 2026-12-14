@@ -236,11 +236,18 @@ How the functions connect:
                                      definition's study year
     reference_quantiles              step 3
     error_statistics                 steps 4 and 5
+    compared_groups                  the (design, N) groups compared: all
+                                     but the reference's own
+    complete_ensemble_size           A, the `all` run's size
+    fit_population                   the population a fitted design draws
+                                     from
     distribution_distance            each run's W1, for the figures
     fitted_members_needed            the N a fitted design needs for an
                                      error, from its c (root_n_scale)
     members_needed                   ... and for any other design, read
                                      off the sizes studied
+    design_members_needed            ... whichever the design takes (for
+                                     figure 4)
     statistics_table                 the CSV's table, at the headline
                                      temperature percentiles
 
@@ -251,7 +258,9 @@ percentiles, one table per folder:
 GWI_headlines-sampling-error_<configuration>.csv, beside the folder's
 averages, with columns design, N, definition, year, variable,
 temperature_percentile, seeds, bias, spread, rms, abs_error_95 (in K, or
-K year-1 for rates) and reference.
+K year-1 for rates) and reference. The N a design needs for a tolerance
+isn't written: it follows from these (design_members_needed), and figure
+4 (b) shows it.
 """
 import os
 import types
@@ -279,6 +288,14 @@ QUANTILE_FILE_START = 'GWI_timeseries-quantiles_'
 # tolerance (see reporting_tolerance), drawn as a line on every error axis
 # of the sampling figures: 0 (whole K) to 5 (0.00001 K)
 REPORTED_DECIMALS = range(6)
+
+# The designs whose error falls as 1/sqrt(N), fitted as c sqrt(1/N - 1/A)
+# (see HOW THE ERROR FALLS and root_n_scale), and how each draws its
+# members, which sets A: without replacement, A is the complete ensemble,
+# where the error reaches zero (latin); with it, A is infinite (mc). Any
+# other design (cube, whose error falls far slower) has no fit: the N it
+# needs is read off the sizes studied (members_needed)
+ROOT_N_DESIGNS = {'latin': 'without replacement', 'mc': 'with replacement'}
 
 # The decimal places the headline values are reported to: 2, from the step
 # they're rounded to (summaries.HEADLINE_ROUNDING, 0.01 K)
@@ -644,6 +661,59 @@ def error_statistics(quantiles, reference):
                            for design, n in groups]))
 
 
+def compared_groups(statistics, exact):
+    """The (design, N) groups compared with the reference: every group but
+    the reference's own.
+
+    statistics: each group's statistics (see error_statistics)
+    exact: whether the reference is the `all` run (see
+        reference_quantiles)
+    Returns (compared, left_out):
+        compared: the statistics of every group but the `all` run, and, if
+            the reference is relative (the mean of the runs at the largest
+            N), but the groups at that N, which are part of it and so look
+            closer to it than they are
+        left_out: that largest N if its groups were left out, else None
+    """
+    # Not the `all` run, the reference: a boolean along group
+    is_compared = statistics['design'] != REFERENCE_DESIGN
+    left_out = None
+    # ... nor, with a relative reference, the groups it's made of
+    if not exact:
+        left_out = int(statistics['n_members'].max())
+        is_compared = is_compared & (statistics['n_members'] < left_out)
+    return statistics.isel(group=is_compared.values), left_out
+
+
+def complete_ensemble_size(statistics, exact):
+    """A, the complete ensemble's members: the size of the `all` run;
+    infinite without one (the errors are then relative, and no design
+    reaches zero).
+
+    statistics: each group's statistics (see error_statistics)
+    exact: whether the reference is the `all` run
+    """
+    if not exact:
+        return np.inf
+    # The `all` run's group: a boolean along group
+    is_all = statistics['design'].values == REFERENCE_DESIGN
+    return float(statistics['n_members'].values[is_all][0])
+
+
+def fit_population(design, population):
+    """The population a fitted design (ROOT_N_DESIGNS) draws from, for
+    root_n_scale and fitted_members_needed: the complete ensemble, A, if it
+    draws without replacement (its error reaches zero there); infinite if
+    with (its error at N = A is still that of A random draws).
+
+    design: one of ROOT_N_DESIGNS
+    population: A (see complete_ensemble_size)
+    """
+    if ROOT_N_DESIGNS[design] == 'without replacement':
+        return population
+    return np.inf
+
+
 def distribution_distance(errors):
     """Each run's whole-distribution distance from the reference: one
     number, in K, for how far its whole distribution is off.
@@ -751,6 +821,38 @@ def members_needed(n_members, error, tolerance):
                                                  - log_sizes[0])))
 
 
+def design_members_needed(n_members, error, design, tolerance, population):
+    """The members a design needs for its error to fall to a tolerance:
+    from its fit if its error falls as 1/sqrt(N) (ROOT_N_DESIGNS;
+    fitted_members_needed), read off the sizes studied otherwise
+    (members_needed). The same rule as figure 1, which draws the fits and
+    joins the other designs' dots.
+
+    n_members: the design's sizes, N, in any order, (sizes,)
+    error: its error at each, e.g. 1.96 x RMS, in K: (sizes, ...), e.g.
+        (sizes, percentile) for every temperature percentile
+    design: the design
+    tolerance: the error to reach, in K
+    population: A (see complete_ensemble_size)
+    Returns the N needed, (...); for a design read off, 0 where the
+    smallest size meets it, inf where the largest doesn't.
+    """
+    # The sizes and errors, smallest N first: (sizes,) and (sizes, ...)
+    order = np.argsort(n_members)
+    n_members = np.asarray(n_members)[order]
+    error = np.asarray(error)[order]
+    # A fitted design: its c, and the N it gives
+    if design in ROOT_N_DESIGNS:
+        drawn_from = fit_population(design, population)
+        scale = root_n_scale(n_members, error, drawn_from)
+        return fitted_members_needed(scale, tolerance, drawn_from)
+    # Any other: read off for each of the rest in turn: (sizes, rest),
+    # then back to (...)
+    columns = error.reshape(len(n_members), -1).T
+    return np.array([members_needed(n_members, column, tolerance)
+                     for column in columns]).reshape(error.shape[1:])
+
+
 def statistics_table(statistics, years, reference_label):
     """The CSV's table: each (design, N)'s statistics at the headline
     percentiles.
@@ -815,6 +917,9 @@ def folder_study(folder, configuration):
     - reference, reference_label, exact: the reference (see
       reference_quantiles)
     - statistics: each (design, N)'s statistics (see error_statistics)
+    - compared_statistics, left_out_size: the groups compared, and the
+      largest N if left out (see compared_groups)
+    - population: A (see complete_ensemble_size)
     - table: the CSV's table (see statistics_table)
     """
     # Step 1: the runs, and their samples
@@ -846,6 +951,9 @@ def folder_study(folder, configuration):
     reference, reference_label, exact = reference_quantiles(quantiles)
     # Steps 4 and 5: the errors, and each (design, N)'s statistics
     errors, statistics = error_statistics(quantiles, reference)
+    # The groups compared, and A
+    compared, left_out = compared_groups(statistics, exact)
+    population = complete_ensemble_size(statistics, exact)
     # The CSV's table
     table = statistics_table(statistics, quantiles['year'], reference_label)
 
@@ -854,7 +962,8 @@ def folder_study(folder, configuration):
     return types.SimpleNamespace(
         samples=samples, quantiles=quantiles, errors=errors,
         reference=reference, reference_label=reference_label, exact=exact,
-        statistics=statistics, table=table)
+        statistics=statistics, compared_statistics=compared,
+        left_out_size=left_out, population=population, table=table)
 
 
 def calculate_sampling_sensitivity():
