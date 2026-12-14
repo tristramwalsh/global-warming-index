@@ -85,9 +85,6 @@ RECIPE_END_REGRESS=2025
 #           use: for the same N it has the smallest error
 #   mc      N members drawn independently from the complete ensemble,
 #           with replacement (Monte Carlo)
-#   cube    for comparison only: every combination of k random members of
-#           each source, with the largest k that keeps it within N (so it
-#           can fall short of N).
 #   all     every member of the complete ensemble: no sampling error, the
 #           same every time; needs a large-memory node for IGCC-sized
 #           datasets (see the README's Memory and Computing Resources)
