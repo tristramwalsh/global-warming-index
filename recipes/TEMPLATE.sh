@@ -26,6 +26,24 @@
 #
 # Adding a new setting: add it here, with its explanation, and to every
 # recipe in recipes/.
+#
+# Five settings take a list. Each entry multiplies the work in a different
+# place, from the outside in:
+#
+#   RECIPE_SAMPLING_ITERATIONS   run-gwi.sh, outer loop: each entry is an
+#                                iteration, with its own seed (RECIPE_SEED
+#                                plus the iteration's number, less one)
+#   RECIPE_END_REGRESS           run-gwi.sh, inner loop: each end year is a
+#                                Slurm job of its own (or a run, in direct
+#                                mode), sharing its iteration's seed
+#   RECIPE_ERF_MEMBERS,          inside each job: one gwi.py run per (ERF
+#   RECIPE_GMT_MEMBERS           member, GMT member) pair, one after another;
+#                                all for both is a single run
+#   RECIPE_RELEASE_MEMBERS       inside each gwi.py run: every release is
+#                                drawn from that run's one ensemble
+#
+# So (latin-1e6 latin-1e6) with end years 2024 and 2025 is four jobs, and
+# a release list of (100 1000) adds no jobs, only two releases to each.
 
 ###############################################################################
 ## Output #####################################################################
