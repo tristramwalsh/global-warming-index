@@ -250,6 +250,29 @@ distribution. How far is that sample's distribution from the parent's?
    order beats a random draw; for the target it should, by far; for the
    other variables only as far as they go with the target.
 
+STAGE B, RELEASE FIDELITY (figure 5)
+------------------------------------
+Which release size M and method to ship, from a study tag whose folder
+holds many parents' releases (e.g. recipes/paper/release-fidelity: 20
+latin-1e6 parents, each releasing M = 100 to 10,000 members, stratified
+and at random), plus direct latin runs of M members as the baseline a
+release must beat.
+
+1. Each release's W1 and largest gap over GAP_LEVELS at L = M (its whole
+   self), against its own parent, from its guide (stage C), so the
+   parent's own error doesn't enter it.
+2. Each direct run of M members, the same two numbers against the
+   study's reference (stage A: the `all` run if the folder has one, else
+   the mean of the runs at the largest N, e.g. the parents, whose own
+   error is far below an M-member run's), named in the table's reference
+   column, which the figure quotes.
+3. One table, a row for each (route, M, run, definition, variable):
+   route 'stratified', 'random' (the release method) or 'direct latin'.
+   Figure 5 draws each route's mean across its runs, against M.
+
+Only for a folder with releases of two or more (method, M): a single
+release (a production run) gets figure 5a, not this.
+
 Why the parent and not the truth: stage C's error is the release's own,
 the part a user can choose by taking more members; the parent's own error
 against the truth is stage A's (see How the errors combine, above).
@@ -287,6 +310,10 @@ How the functions connect:
     first_sizes                      the Ls measured
     random_draw_scale                the random-draw guide's c, from the
                                      parent's quantiles
+  Stage B (figure 5):
+    calculate_release_fidelity       the step: every folder with releases
+                                     of two or more (method, M)
+    release_fidelity                 one folder's table
 
 The study of each folder is kept (returned) for the figures
 (src/plotting/figures_sampling.py), which need every run's errors at every
@@ -1261,7 +1288,100 @@ def calculate_release_guides():
                          if guide is not None]
         if folder_guides:
             print(f'Release guidance for {configuration}: '
-                  + ', '.join(f'{guide["parent"]} {guide["release"]}'
-                              for guide in folder_guides))
+                  f'{len(folder_guides)} release(s)')
             guides[key] = folder_guides
     return guides
+
+
+def release_fidelity(guides, study):
+    """Stage B: how far each release, and each direct run of as many
+    members, is from the distribution it stands for, in one folder.
+
+    guides:
+        the folder's releases' guides (see release_guide)
+    study:
+        the folder's stage A study (see folder_study), or None if it has
+        none (then the table has no direct runs)
+    Returns a DataFrame, a row for each (route, M, run, definition,
+    output_variable), with columns route ('stratified', 'random' or
+    'direct latin'), n_members (M), run (e.g. 'seed3000'), definition,
+    year, output_variable, distance (W1) and largest_gap, in K (K year-1
+    for rates), and reference: what the row is measured against, 'its own
+    parent' for a release, the study's reference_label for a direct run
+    (e.g. 'mean of the largest N (latin-1000000 × 40); errors relative to
+    it', or the `all` run's), so a figure can say which.
+
+    Worked example: for recipes/paper/release-fidelity, 20 parents x 5 M
+    x 2 methods give 200 releases, and 20 seeds x 5 M the 100 direct
+    runs: 300 runs, each with a row per definition and variable.
+    """
+    tables = []
+    # Step 1: each release, whole (L = M), against its own parent:
+    # (definition, output_variable) each
+    for guide in guides:
+        distance = guide['distance'].isel(size=-1, drop=True)
+        largest_gap = guide['largest_gap'].isel(size=-1, drop=True)
+        table = xr.Dataset({'distance': distance,
+                            'largest_gap': largest_gap,
+                            'year': guide['years']}).to_dataframe()
+        table['route'] = guide['method']
+        table['n_members'] = guide['n_release']
+        table['run'] = guide['parent'].rsplit('-', 1)[-1]
+        table['reference'] = 'its own parent'
+        tables.append(table.reset_index())
+    # Step 2: each direct latin run of a release's size, against the
+    # study's reference
+    release_sizes = sorted({guide['n_release'] for guide in guides})
+    if study is not None:
+        # The runs: latin, at a release's size
+        errors = study['errors']
+        is_direct = ((errors['design'] == 'latin')
+                     & errors['n_members'].isin(release_sizes))
+        errors = errors.sel(run=is_direct)
+        # Their W1, and largest gap over GAP_LEVELS: (run, definition,
+        # output_variable) each
+        gap_low, gap_high = GAP_LEVELS
+        direct = xr.Dataset({
+            'distance': distribution_distance(errors),
+            'largest_gap': abs(errors.sel(percentile=slice(gap_low,
+                                                           gap_high)))
+            .max('percentile')})
+        table = direct.drop_vars(['design', 'seed', 'n_members'],
+                                 errors='ignore').to_dataframe()
+        table = table.reset_index()
+        # Each row's route, size, seed and year
+        table['route'] = 'direct latin'
+        table['n_members'] = errors['n_members'].sel(
+            run=table['run'].values).values
+        table['run'] = [f'seed{seed}' for seed in errors['seed'].sel(
+            run=table['run'].values).values]
+        table['year'] = study['quantiles']['year'].sel(
+            definition=table['definition'].values).values
+        table['reference'] = study['reference_label']
+        tables.append(table)
+    columns = ['route', 'n_members', 'run', 'definition', 'year',
+               'output_variable', 'distance', 'largest_gap', 'reference']
+    return pd.concat(tables)[columns].reset_index(drop=True)
+
+
+def calculate_release_fidelity(release_guides, studies):
+    """Stage B's step: the table (release_fidelity) of every folder with
+    releases of two or more (method, M).
+
+    release_guides:
+        every folder's releases' guides (see calculate_release_guides)
+    studies:
+        every folder's stage A study (see calculate_sampling_sensitivity)
+    Returns a dict mapping each such folder's (inputs, ensemble
+    selection, regressed variables, regressed years) to its table; empty
+    if no folder has releases of two or more (method, M).
+    """
+    tables = {}
+    for key, guides in release_guides.items():
+        # Releases of only one (method, M), e.g. a production run: figure
+        # 5a's alone
+        kinds = {(guide['method'], guide['n_release']) for guide in guides}
+        if len(kinds) < 2:
+            continue
+        tables[key] = release_fidelity(guides, studies.get(key))
+    return tables

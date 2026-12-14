@@ -48,7 +48,8 @@ key under each figure's panels repeats them):
   statistic isn't read as a design), a dot for each size measured and a
   dashed line through them (1.96 x RMS is dashed in figure 0 too); where
   sizes are drawn as lines of one design (figure 3), its colour from pale
-  (the smallest N) to full (the largest);
+  (the smallest N) to full (the largest); a release method (figure 5),
+  its own colour, solid, beside the direct latin runs' dashed blue;
 - the reporting tolerances (chosen beforehand, not measured; see
   sampling_sensitivity.reporting_tolerance): a thin grey line for each
   number of decimal places a value might be reported to, at half its last
@@ -88,6 +89,10 @@ How the functions connect:
       mean_distances           (a): each group's mean across seeds of W1
     draw_release_figures     the release step: every release's figure 5a
     figure_release_guidance  figure 5a
+    draw_release_fidelity_figures
+                             the release-fidelity step: every study's
+                             figure 5
+    figure_release_fidelity  figure 5
     Shared by every sampling figure, so they look and read alike:
       seed_styles              how each seed is drawn (picked out, or grey)
       draw_seed_dot            one seed's error at one percentile, as a dot
@@ -110,6 +115,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import to_rgb
 from matplotlib.patches import ConnectionPatch
 from matplotlib.ticker import LogLocator, NullLocator
+from scipy.stats import gaussian_kde
 
 import src.plotting.graphing as gr
 import src.plotting.plot_style as plot_style
@@ -2198,3 +2204,201 @@ def draw_release_figures(guides):
             path = figure_release_guidance(guide, inputs, ensemble,
                                            variables, years)
             print(f'  Figure 5a, release guidance: {path}')
+
+
+def figure_release_fidelity(table, inputs, ensemble, variables, years):
+    """Figure 5: how far a release of M members is from its parent, by
+    method, against M, beside a direct latin run of M members: which M and
+    method to ship.
+
+    table:
+        the folder's runs' errors (see sampling_sensitivity.
+        release_fidelity)
+    inputs, ensemble, variables, years:
+        the configuration's labels (see figure_reading_guide)
+    Returns the saved figure's path.
+
+    WHEN IT'S DRAWN: for a folder with releases of two or more (method, M),
+    from a study recipe (e.g. recipes/paper/release-fidelity), never for a
+    single production release (figure 5a covers that).
+
+    WHAT IT SHOWS: SHOWN_DEFINITION at its study year.
+        Columns: the variables (SHOWN_VARIABLES).
+        Rows: W1 (the whole distribution), and the largest |error| over
+            the 5th-95th temperature percentiles (the worst headline
+            value), as figure 5a's at L = M.
+        x: M, the members released (or run), log.
+        y: the measure, in K, log, one axis per row for every variable,
+           its bottom edge the reporting tolerance just below the lowest
+           value; marked at the reporting tolerances.
+        A line per route through its mean across runs (seeds), and at
+        each M a pale density of its runs, on its side, rising to the
+        right: each release method, solid, against its own
+        parent; the direct latin runs of M members, dashed, against the
+        study's reference, named from the folder's runs (the table's
+        reference column: e.g. the mean of the 40 latin-1e6 parents, or
+        the `all` run if there is one).
+    ITS POINT: stratifying wins, by far, for the target and little else;
+    for the other variables a release is about as good as a random draw,
+    and a direct latin run of M members (which balances its inputs) does
+    better. If every variable matters, a larger M or a run of its own; if
+    only the target, a stratified release of the M where its line falls
+    below the tolerance needed.
+    """
+    # The definition shown, its year, and the variables, routes and Ms
+    shown = table[table['definition'] == SHOWN_DEFINITION]
+    year = int(shown['year'].iloc[0])
+    output_variables = [variable for variable in SHOWN_VARIABLES
+                        if variable in set(shown['output_variable'])]
+    routes = sorted(set(shown['route']))
+    # Each route's colour and line: the release methods' own, solid; the
+    # direct latin runs', latin's, dashed (a design, as in figures 1-4)
+    route_colours = {'stratified': '#2a9d8f', 'random': '#e09f3e',
+                     'direct latin': DESIGN_COLOURS['latin']}
+    route_lines = {'direct latin': DESIGN_LINE}
+    # How far each density reaches to the right of its M at its peak, in
+    # decades of M (the Ms measured are half a decade apart)
+    density_reach = 0.4
+    # Each route's mean across its runs, at each (M, variable)
+    means = shown.groupby(['route', 'n_members', 'output_variable'])[
+        ['distance', 'largest_gap']].mean()
+    # The rows: each one's name, and the column measured
+    rows = [('Whole distribution:\nW1 (K)', 'distance'),
+            ('Worst headline value:\nlargest gap, 5th-95th (K)',
+             'largest_gap')]
+    # The reporting tolerances, coarsest first
+    tolerances = [sampling_sensitivity.reporting_tolerance(places)
+                  for places in sampling_sensitivity.REPORTED_DECIMALS]
+
+    # A panel for each measure (row) and variable (column). Room above for
+    # the title and the summary, and below for the key and the footer
+    n_rows, n_columns = len(rows), len(output_variables)
+    fig = plt.figure(figsize=(16, 9))
+    plt.subplots_adjust(left=0.1, right=0.955, top=0.8, bottom=0.18,
+                        hspace=0.12, wspace=0.12)
+    for row, (row_name, measure) in enumerate(rows):
+        # The row's y axis, shared by every variable: from the tolerance
+        # just below the lowest value (so the bottom edge is a tolerance's
+        # line), else the finest, to half again above the highest
+        drawn = shown.loc[shown['output_variable'].isin(output_variables),
+                          measure].values
+        drawn = drawn[drawn > 0]
+        below = [tolerance for tolerance in tolerances
+                 if tolerance <= drawn.min()]
+        bottom = below[0] if below else tolerances[-1]
+        top = 1.5 * drawn.max()
+
+        for column, variable in enumerate(output_variables):
+            ax = plt.subplot2grid((n_rows, n_columns), (row, column))
+            for route in routes:
+                colour = route_colours.get(route, TRUTH_COLOUR)
+                runs = shown[(shown['route'] == route)
+                             & (shown['output_variable'] == variable)]
+                for n_members in sorted(set(runs['n_members'])):
+                    # The runs' values at this M, as powers of ten (the
+                    # axis is log): (runs,)
+                    logs = np.log10(runs.loc[runs['n_members'] == n_members,
+                                             measure].values)
+                    # Their density: a kernel density estimate (scipy's
+                    # gaussian_kde, a normal curve around each value, summed;
+                    # its width by Scott's rule), on a grid reaching half
+                    # the values' range past each end: (grid,)
+                    padding = 0.5 * (logs.max() - logs.min())
+                    grid = np.linspace(logs.min() - padding,
+                                       logs.max() + padding, 200)
+                    density = gaussian_kde(logs)(grid)
+                    # ... drawn on its side, rising to the right from M, its
+                    # peak density_reach decades out: pale, with its edge
+                    reach = n_members * 10 ** (density_reach * density
+                                               / density.max())
+                    ax.fill_betweenx(10 ** grid, n_members, reach,
+                                     color=colour, alpha=0.12, lw=0,
+                                     zorder=2)
+                    ax.plot(reach, 10 ** grid, color=colour, alpha=0.5,
+                            lw=0.6, zorder=2)
+                # The mean across the runs at each M, a dot each and a line
+                # through them
+                route_means = means.loc[route].xs(variable,
+                                                  level='output_variable')
+                ax.plot(route_means.index, route_means[measure],
+                        color=colour, ls=route_lines.get(route, '-'),
+                        lw=STATISTIC_WIDTH, marker='o', ms=4.5, zorder=3)
+            # The axes: log-log, x marked at the powers of ten, y the row's
+            ax.set_xscale('log')
+            ax.set_yscale('log')
+            ax.set_ylim(bottom, top)
+            ax.xaxis.set_major_locator(LogLocator(base=10, numticks=20))
+            # The reporting lines, unnamed: the axis's marks give their
+            # values
+            draw_reporting_lines(ax)
+            # Marks written only on the left column and the bottom row
+            ax.tick_params(labelbottom=row == n_rows - 1,
+                           labelleft=column == 0)
+            # The variable above the top row, in its colour
+            if row == 0:
+                ax.set_title(variable, fontsize='x-large', fontweight='bold',
+                             color=plot_style.VAR_COLOURS.get(variable,
+                                                              TRUTH_COLOUR))
+            # The measure left of the row
+            if column == 0:
+                ax.set_ylabel(row_name, fontsize='large',
+                              fontweight='bold', color=TRUTH_COLOUR)
+    # The x-axis's name, once, across the figure
+    fig.text(0.53, 0.115, 'M, the members released (or run) (log)',
+             ha='center', fontweight='normal')
+
+    # The title, and a plain-words summary under it
+    # What the direct runs are measured against, as the study names it
+    # from the folder's runs (e.g. 'mean of the largest N (latin-1000000 ×
+    # 40); errors relative to it')
+    direct = shown[shown['route'] == 'direct latin']
+    direct_note = (f' Dashed: a run of its own of M members (latin), '
+                   f'against {direct["reference"].iloc[0]}.'
+                   if len(direct) else '')
+    # The runs (seeds) each route has at each M, at most, e.g. 20
+    n_runs = (shown.groupby(['route', 'n_members'])['run'].nunique()
+              .groupby('route').max())
+    run_note = ', '.join(f'{route} {n_runs[route]}' for route in routes)
+    add_header(
+        fig, 0.1,
+        'Which release to ship: how many members, and how they are chosen',
+        f'{SHOWN_DEFINITION}, {year}. Runs at each M: {run_note}. Each '
+        'line: the mean across the runs; each pale shape, how the runs '
+        'spread at that M (their density, on its side).\n'
+        'Solid: a release of M members from a larger run (its parent), '
+        f'against that parent.{direct_note}\n'
+        'Top: the whole distribution, W1 (the mean gap between the '
+        'temperature percentiles, 0.5th to 99.5th). Bottom: the worst '
+        'headline value, the largest gap from the 5th to the 95th.\n'
+        'Grey lines: the error a value reported to d decimal places can '
+        'bear; a route meets d places at the M where its line falls below '
+        'the line for d.')
+    # The key, under the panels, one row: the routes, the tolerances
+    entries = [(plt.Line2D([], [], color=route_colours.get(route,
+                                                          TRUTH_COLOUR),
+                           ls=route_lines.get(route, '-'),
+                           lw=STATISTIC_WIDTH, marker='o', ms=4.5),
+                route if route == 'direct latin' else f'{route} release')
+               for route in routes]
+    entries.append(reporting_entry())
+    add_key(fig, entries, y=0.065, ncol=len(entries))
+    # The configuration, at the foot
+    gr.add_configuration_text(fig, inputs, ensemble, variables, years,
+                              extra=f'Runs at each M: {run_note}')
+    return save_sampling_figure(fig, 'ReleaseFidelity', inputs, ensemble,
+                                variables, years)
+
+
+def draw_release_fidelity_figures(tables):
+    """The release-fidelity step: every study's figure 5.
+
+    tables:
+        the folders' tables (see sampling_sensitivity.
+        calculate_release_fidelity), a dict mapping (inputs, ensemble,
+        variables, years) to a table
+    Prints each figure's path.
+    """
+    for (inputs, ensemble, variables, years), table in tables.items():
+        path = figure_release_fidelity(table, inputs, ensemble, variables,
+                                       years)
+        print(f'  Figure 5, release fidelity: {path}')

@@ -483,3 +483,14 @@ if __name__ == '__main__':
         print('No releases with their parent\'s quantiles: no release '
               'guidance to draw.')
     figures_sampling.draw_release_figures(release_guides)
+
+    # 9. Which release size and method to ship, from a study with releases
+    # of several (method, M), each against its own parent, beside direct
+    # latin runs of as many members; and its figure (5)
+    print('\nRelease fidelity')
+    release_tables = sampling_sensitivity.calculate_release_fidelity(
+        release_guides, sampling_studies)
+    if not release_tables:
+        print('No releases of two or more (method, M): no release fidelity '
+              'to draw.')
+    figures_sampling.draw_release_fidelity_figures(release_tables)
