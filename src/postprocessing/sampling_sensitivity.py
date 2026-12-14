@@ -196,15 +196,13 @@ as the reference when it's present.
 THE RECIPE IT NEEDS
 -------------------
 One output tag whose RECIPE_SAMPLING_ITERATIONS lists every design x size x
-seed, with RECIPE_SEED set and QUANTILE_STEP not none, e.g. (recipes/paper/
-sampling-sensitivity.sh):
+seed, with RECIPE_SEED set and QUANTILE_STEP not none, e.g. the paper's
+(recipes/paper/sampling-sensitivity/, six recipes sharing one tag, split by
+the resources each size needs):
     designs: mc and latin (cube with fewer seeds);
-    sizes:   1e3, 3e3, 1e4, ... (half-decade steps);
-    seeds:   about 20 of each (design, size);
+    sizes:   1e3, 3e3, 1e4, ... 1e8 (half-decade steps);
+    seeds:   20 of each (design, size), 5 at 3e7 and 1e8;
     plus:    one `all` run.
-The development version, recipes/dev-baseline/
-sensitivity-igcc2025-hadcrut2025-latin-mc.sh, runs latin and mc at 3e3 to
-1e5, 3 seeds each, with no `all` (about 20 minutes on 8 CPUs).
 
 
 IN PLAIN WORDS, WHAT THE CODE DOES
