@@ -29,10 +29,10 @@ ONE IDEA, DELIVERED IN TWO STEPS
 
 The stratified release rests on one idea: put the parent's members in
 nested order, an order by the target (e.g. Ant in 2025) in which every
-first k members, for any k, are spread evenly across its distribution.
+first L members, for any L, are spread evenly across its distribution.
 The release is the parent's first M members in that order; a user who
-takes the release's first k (e.g. 100 of 1000) takes the parent's first k.
-Choosing M from the parent's N, and a user's k from the release's M, are
+takes the release's first L (e.g. 100 of 1000) takes the parent's first L.
+Choosing M from the parent's N, and a user's L from the release's M, are
 the same choice, made at two sizes.
 
 It is delivered in two steps, one at each size, by two techniques that give
@@ -42,7 +42,7 @@ the more even of the two):
     step 1, stratified selection (N to M; ours, inside the run): cut the
         parent's ranks into M bands of equal probability, and keep one
         member at random from each band
-    step 2, nested order (M to k; for the user, in the file): order the
+    step 2, nested order (M to L; for the user, in the file): order the
         M members by halving the bands again and again, interleaving the
         halves with the leading half chosen at random
 
@@ -75,8 +75,8 @@ STEP 1, STRATIFIED SELECTION (N TO M), IN PLAIN WORDS
 3. Pick one rank in each band, uniformly at random, and keep the member
    that has it.
 
-4. Put the members in nested order (step 2, below), so that the first k
-   of them, for any k, are spread across the distribution too.
+4. Put the members in nested order (step 2, below), so that the first L
+   of them, for any L, are spread across the distribution too.
 
 For example, 12 parent members into M = 4 bands. Their Ant in 2025, by
 position in the member index:
@@ -96,12 +96,12 @@ members at positions 6, 11, 4 and 2 (Ant 1.10, 1.25, 1.27, 1.45): one from
 each quarter of the distribution. A random choice of 4 could have taken
 all four from the top half.
 
-STEP 2, THE NESTED ORDER (M TO k), IN PLAIN WORDS
+STEP 2, THE NESTED ORDER (M TO L), IN PLAIN WORDS
 
-A user may take only the first k members of a release (e.g. 100 of 1000).
+A user may take only the first L members of a release (e.g. 100 of 1000).
 In band order (smallest value first) those would be the bottom tenth of
 the distribution. So the members are put in an order in which every first
-k is spread across all the bands:
+L is spread across all the bands:
 
 1. Split the bands into a lower half and an upper half.
 
@@ -119,13 +119,13 @@ quarter (or eighth) comes first is random. For example, for M = 8 bands
 
 The first 2 (5, 1) are one from each half; the first 4 (5, 1, 6, 3) one
 from each quarter (0-1, 2-3, 4-5, 6-7). When M isn't a power of 2, the
-halves differ by one band, and the spread of each first k is nearly as
+halves differ by one band, and the spread of each first L is nearly as
 even.
 
 Why random: the plain van der Corput order (band b's place set by b's
 binary digits reversed, 0 4 2 6 1 5 3 7 for 8 bands) always takes the
-lowest band of each quarter first, so every first k leans low, by about
-half of a k-th of the distribution. Choosing at random which half leads
+lowest band of each quarter first, so every first L leans low, by about
+half of an L-th of the distribution. Choosing at random which half leads
 removes the lean (Owen's scrambling of the van der Corput order, 1995),
 and keeps the spread. On a skewed test distribution with standard
 deviation 1, the first 100 of a 1000-member release (300 repeats): plain
@@ -212,7 +212,7 @@ def stratified(stratify_values, n_release, rng):
     rng:
         a numpy random Generator
     Returns the positions, (M,) int64, in nested order (see nested_order):
-    every first k of them spread across the bands.
+    every first L of them spread across the bands.
     """
     # The rank to keep in each band: (M,)
     ranks = band_ranks(len(stratify_values), n_release, rng)
@@ -226,7 +226,7 @@ def stratified(stratify_values, n_release, rng):
 
 
 def nested_order(n_bands, rng):
-    """An order of the bands 0 to n_bands - 1 in which every first k of
+    """An order of the bands 0 to n_bands - 1 in which every first L of
     them is spread across all of them (see STEP 2 in the module's
     docstring).
 
@@ -265,7 +265,7 @@ def random(n_parent, n_release, rng):
         M, the number of members to keep, at most N
     rng:
         a numpy random Generator
-    Returns the positions, (M,) int64, in the order drawn, so every first k
+    Returns the positions, (M,) int64, in the order drawn, so every first L
     of them is a random choice too.
     """
     return rng.choice(n_parent, size=n_release, replace=False)

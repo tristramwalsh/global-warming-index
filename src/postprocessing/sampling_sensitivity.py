@@ -25,8 +25,10 @@ It is the first of three stages, each with its own figures:
     B. the release: how well M chosen members represent the parent (N) (the
        fidelity table, gwi.release_fidelity; figure 5), measured against
        the parent;
-    C. the first k of a release: how well a user's first k members do
+    C. the first L of a release: how well a user's first L members do
        (figure 5a), measured against the parent.
+Each stage takes a subsample of the last: L <= M <= N <= A (see HOW THE
+ERROR FALLS for the letters).
 
 How the errors combine: at one percentile, the signed errors add exactly,
     Q_release - Q_truth = (Q_release - Q_parent) + (Q_parent - Q_truth).
@@ -116,7 +118,8 @@ The symbols, each with one meaning throughout this module:
     N  the members a run draws (its --ensemble-size)
     A  the members of the complete ensemble, every combination of the
        sources' members (about 7.9e8; the `all` run's). (M is kept for a
-       release's members, as in stages B and C.)
+       release's members, as in stages B and C, and L for the first of
+       them a user takes, as in stage C.)
     Q(p)  the true pth percentile: the complete ensemble's (see THE
        ERROR), the value every run's pth percentile estimates
     c  a design's error at N = 1, in K (steps 1 and 4)

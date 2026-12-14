@@ -116,7 +116,7 @@ FIDELITY_PREFIXES = (100, 500)
 # How to use a release, in each release file's attributes
 RELEASE_USAGE = (
     'Every member has equal weight: use all of them, or the first of them, '
-    'any number (they are in an order in which every first k is spread '
+    'any number (their order spreads the first of them, however many, '
     'across the distribution), and do not weight or resample them. Each '
     'member is one consistent draw of the uncertain inputs (a FaIR '
     'parameter set, an ERF member, an observed member and a piControl '

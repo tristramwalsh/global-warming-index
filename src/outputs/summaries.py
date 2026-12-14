@@ -669,7 +669,7 @@ def fidelity_rows(label, parent_percentiles, parent_correlations, values,
     Returns a DataFrame: a row for each (label, variable, statistic), the
     statistics each percentile ('5', '17', ...) of each variable and the
     correlation of each pair ('GHG & Nat'); columns: parent, release,
-    release - parent, and first k - parent for each prefix.
+    release - parent, and first L - parent for each prefix (L members).
 
     Every number is a statistic across members of their one value for the
     headline year, never along the timeseries. Each member has one value
@@ -690,11 +690,11 @@ def fidelity_rows(label, parent_percentiles, parent_correlations, values,
       would find -0.941.
     """
     # The sets of members compared with the parent: the release, and its
-    # first k members, (k, variables) each, which, in the release's order,
+    # first L members, (L, variables) each, which, in the release's order,
     # are themselves spread across the distribution
     subsets = {'release': values,
-               **{f'first {k}': values[:k] for k in prefixes
-                  if k < len(values)}}
+               **{f'first {n_first}': values[:n_first]
+                  for n_first in prefixes if n_first < len(values)}}
     # The percentiles across each set's members, (sigmas, variables)
     percentiles = {name: np.percentile(subset, sigmas, axis=0)
                    for name, subset in subsets.items()}
