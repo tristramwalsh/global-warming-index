@@ -158,7 +158,7 @@ fi
 
 # Check the releases before anything runs: whole numbers of members (0 for
 # none), a known method, and a stratifying year that is a year (gwi.py
-# checks the variable, and that the year is within the output years). The
+# checks the variable, and that the year has forcing). The
 # sizes go to gwi.py as one comma-separated list: one run, one release each.
 for size in "${RECIPE_RELEASE_MEMBERS[@]}"; do
   if ! [[ "${size}" =~ ^[0-9][0-9.eE+]*$ ]]; then

@@ -43,15 +43,11 @@ How the functions connect:
                                       percentile))
     windowed_percentiles              the first, for any definition linear
                                       in time, over a list of windows, in
-                                      blocks
-    definition_years                  the years a definition has a value
-                                      for, and their windows
-    definition_timeseries             ... over every output year whose
-                                      window lies within the output years:
-                                      each definition's timeseries (gwi.py's
-                                      WARMING_DEFINITIONS gives each one's
-                                      function and window), at the summary's
-                                      levels and the quantiles' together
+                                      blocks: gwi.py takes each
+                                      definition's (WARMING_DEFINITIONS
+                                      gives its function and window) at the
+                                      summary's levels and the quantiles'
+                                      together
     select_levels                     those percentiles at some of the
                                       levels: the summary's, for the
                                       GWI_timeseries-summary-*
@@ -315,74 +311,12 @@ def windowed_percentiles(sample, levels, definition, windows,
     return np.concatenate(block_percentiles, axis=1)
 
 
-def definition_timeseries(sample, levels, definition, first_output_year,
-                          last_output_year, years_before, years_after,
-                          report=False):
-    """A definition's timeseries: its percentiles in every output year
-    whose window lies within the output years.
-
-    sample:
-        members.Sample
-    levels:
-        the percentiles to take: gwi.py's SIGMAS, for the summary, or those
-        and the quantiles' levels together, in one call (each percentile
-        is the same, to the last bit, whatever else is taken with it)
-    definition:
-        a warming definition linear in time (see windowed_percentiles)
-    first_output_year, last_output_year:
-        the output years (both included)
-    years_before, years_after:
-        each year's window, from years_before years before it to years_after
-        years after it
-    report:
-        whether to print progress lines (see windowed_percentiles)
-    Returns (years, percentiles):
-        years: the years, (t,)
-        percentiles: array (levels, t, variables)
-    """
-    # The years whose windows lie within the output years, and each one's
-    # window
-    years, windows = definition_years(first_output_year, last_output_year,
-                                      years_before, years_after)
-    # The ensemble's value in each window, and its percentiles
-    return years, windowed_percentiles(sample, levels, definition, windows,
-                                       report)
-
-
-def definition_years(first_output_year, last_output_year, years_before,
-                     years_after):
-    """The years a definition has a value for: those whose window lies
-    within the output years.
-
-    first_output_year, last_output_year:
-        the output years (both included)
-    years_before, years_after:
-        each year's window, from years_before years before it to years_after
-        years after it
-    Returns (years, windows):
-        years: array (t,)
-        windows: each year's window, a (first_year, last_year) pair
-    """
-    # The years whose windows lie within the output years
-    years = np.arange(first_output_year + years_before,
-                      last_output_year - years_after + 1)
-    # Stop if there are none
-    if len(years) == 0:
-        raise ValueError(
-            f'No year from {first_output_year} to {last_output_year} has '
-            f'its whole window ({years_before} years before it to '
-            f'{years_after} after) within those years.')
-    # Each year's window
-    windows = [(year - years_before, year + years_after) for year in years]
-    return years, windows
-
-
 def select_levels(percentiles, levels, wanted):
     """The percentiles at some of the levels they were taken at, e.g. the
     summary's five from among a thousand.
 
     percentiles:
-        array (levels, ...), e.g. from definition_timeseries: the
+        array (levels, ...), e.g. from windowed_percentiles: the
         percentiles at each level, along the first axis
     levels:
         the levels they were taken at, in percent, in the order of that

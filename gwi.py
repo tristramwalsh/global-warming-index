@@ -1075,6 +1075,56 @@ def draw_members(cfg, inputs):
     return member_index
 
 
+def definition_years(name, sample, cfg):
+    """A definition's years: those it is rebuilt for, its timeseries years
+    and its headline years, each once. Each is the year a value is reported
+    for (e.g. the end of SR1.5's 15-year trend, the centre of the CGWL's 19
+    years). The truncation bounds only the timeseries years themselves, not
+    their windows: a year has a value when every year of its window has
+    data (forcing), inside the truncation or not. E.g. the CGWL in 2020
+    needs forcing to 2029, which an SSP ERF has even when the timeseries
+    stop in 2025.
+
+    name:
+        the definition, a key of WARMING_DEFINITIONS
+    sample:
+        members.Sample, whose years are those with data
+    cfg:
+        the configuration (see read_argv_config), for the truncation and
+        the headline years
+    Returns (years, windows):
+        years: the years rebuilt: the years of the truncation with a
+            value (the timeseries years) and its headline years with a
+            value, if asked for (any left out are noted with its headline
+            rows), (t,)
+        windows: each of the years' windows, a (first_year, last_year)
+            pair
+    """
+    definition = WARMING_DEFINITIONS[name]
+    # Every year with a value: those whose window's years all have data
+    available = np.arange(sample.years[0] + definition['years_before'],
+                          sample.years[-1] - definition['years_after'] + 1)
+    # ... those within the truncation: the timeseries years
+    ts_years = available[(available >= cfg.start_trunc)
+                         & (available <= cfg.end_trunc)]
+    # Its headline years, if asked for: those with a value
+    hl_years = (definition_headline_years(
+                    name, cfg.hl_years, cfg.headline_years, available,
+                    note_missing=False)
+                if name in cfg.definitions else [])
+    # The years rebuilt, each once
+    years = np.union1d(ts_years, hl_years).astype(int)
+    if len(years) == 0:
+        raise ValueError(
+            f'{name} has no value in the truncation range '
+            f'{cfg.start_trunc}-{cfg.end_trunc} or the headline years: '
+            'each of their windows reaches beyond the years with forcing.')
+    # Each one's window
+    windows = [(year - definition['years_before'],
+                year + definition['years_after']) for year in years]
+    return years, windows
+
+
 def definition_headline_years(name, hl_years, headline_years,
                               years_available, note_missing=True):
     """A definition's headline years: those of the headlines CSV.
@@ -1087,12 +1137,13 @@ def definition_headline_years(name, hl_years, headline_years,
         the --headline-years setting: 'IGCC' adds the definition's IPCC
         years
     years_available:
-        the years the definition has a value for (e.g. its timeseries')
+        the years the definition has a value for: those whose window's
+        years all have data (see definition_years)
     note_missing:
         whether to print a note of the years left out
-    Returns a list of the years: empty if none is available. Years whose
-    window reaches beyond the years available (e.g. a CGWL year without
-    forcing 9 years after it) are left out.
+    Returns a list of the years: empty if none is available. Years without
+    a value (e.g. a CGWL year without forcing 9 years after it) are left
+    out.
     """
     definition = WARMING_DEFINITIONS[name]
     # The headline years, and the definition's IPCC years if asked
@@ -1103,7 +1154,7 @@ def definition_headline_years(name, hl_years, headline_years,
     missing = [y for y in years if y not in years_available]
     if missing and note_missing:
         print(f'  ({name}: no value for headline year(s) {missing}, whose '
-              'window reaches beyond the years available)')
+              'window reaches beyond the years with data)')
     return [y for y in years if y in years_available]
 
 
@@ -1156,13 +1207,16 @@ def attributed_percentiles(sample, cfg):
     Returns (timeseries, headlines, quantiles):
         timeseries: maps each definition's file name (e.g. 'SR15') to its
             summary timeseries, a DataFrame indexed by year: the annual
-            definition's always, the others' if asked for
+            definition's always, the others' if asked for, in its
+            timeseries years (see definition_years)
         headlines: the headlines CSV's DataFrame (every asked-for
             definition's rows at the headline years), or None if empty
-        quantiles: maps the same file names to the same timeseries at the
-            quantiles' levels, each a DataArray (year, percentile,
-            output_variable) (see summaries.quantiles_dataarray), or None
-            if no quantiles were asked for
+        quantiles: maps the same file names to the same definitions'
+            percentiles at the quantiles' levels, in every year rebuilt
+            (its timeseries years and headline years), each a DataArray
+            (year, percentile, output_variable) (see
+            summaries.quantiles_dataarray), or None if no quantiles were
+            asked for
 
     The summary and the quantiles come from one percentile call, at both
     sets of levels together (each percentile is the same, to the last bit,
@@ -1189,23 +1243,27 @@ def attributed_percentiles(sample, cfg):
               f'year{"s" if per_block > 1 else ""} per block:')
         # Its name in the outputs, e.g. 'SR15'
         file_name = definition['file_name']
+        # The years to rebuild, its timeseries years and headline years,
+        # and each one's window (see definition_years)
+        years, windows = definition_years(name, sample, cfg)
 
-        # Every output year whose window fits: each member's value of the
-        # definition, rebuilt from T_mod and T_obs with it applied first,
-        # and the percentiles across the members at every level taken:
+        # Each member's value of the definition in every one of those
+        # years, rebuilt from T_mod and T_obs with it applied first, and
+        # the percentiles across the members at every level taken:
         # (levels_taken, t, variables)
         with progress.timed(f'  the {name} timeseries'):
-            years, percentiles = summaries.definition_timeseries(
-                sample, levels_taken, definition['function'],
-                cfg.start_trunc, cfg.end_trunc, definition['years_before'],
-                definition['years_after'], report=True)
+            percentiles = summaries.windowed_percentiles(
+                sample, levels_taken, definition['function'], windows,
+                report=True)
 
         # The summary: the percentiles at its levels, (SIGMAS, t,
         # variables) ...
         summary = summaries.select_levels(percentiles, levels_taken, SIGMAS)
-        # ... as its CSV lays it out
-        timeseries[file_name] = summaries.percentiles_as_csv_table(
+        # ... as its CSV lays it out, in every year rebuilt
+        table = summaries.percentiles_as_csv_table(
             summary, SIGMAS, sample.output_vars, years)
+        # Its timeseries: those within the truncation
+        timeseries[file_name] = table.loc[cfg.start_trunc:cfg.end_trunc]
 
         # The quantiles, if asked for: the percentiles at their levels,
         # (quantile levels, t, variables) ...
@@ -1221,8 +1279,7 @@ def attributed_percentiles(sample, cfg):
         # The summary's rows at the headline years, if asked for
         if name in cfg.definitions:
             rows.append(get_headline_results_rows(
-                name, timeseries[file_name], cfg.hl_years,
-                cfg.headline_years))
+                name, table, cfg.hl_years, cfg.headline_years))
 
     # The headlines: every definition's rows in one table (None if none)
     rows = [r for r in rows if r is not None]
@@ -1326,28 +1383,26 @@ def check_releases(sample, cfg):
         return
     run_log.log_section('Release check')
     # What a stratified release is stratified on: one of the outputs'
-    # variables, in one of the output years
+    # variables, in a year with data
     if cfg.release_method == 'stratified':
         if cfg.release_target_variable not in sample.output_vars:
             raise ValueError(
                 f'The release is stratified on '
                 f'{cfg.release_target_variable!r}, which this run '
                 f'doesn\'t give: use one of {sample.output_vars}.')
-        if not (cfg.start_trunc <= cfg.release_target_year
-                <= cfg.end_trunc):
+        if not (sample.years[0] <= cfg.release_target_year
+                <= sample.years[-1]):
             raise ValueError(
                 f'The release is stratified on '
                 f'{cfg.release_target_variable} in '
-                f'{cfg.release_target_year}, outside the output years '
-                f'{cfg.start_trunc}-{cfg.end_trunc}.')
+                f'{cfg.release_target_year}, outside the years with data '
+                f'{sample.years[0]}-{sample.years[-1]}.')
     # Each member's values: every year of every definition given, for
     # every variable
     values_per_member = 0
-    for name, definition in WARMING_DEFINITIONS.items():
+    for name in WARMING_DEFINITIONS:
         if name == 'annual' or name in cfg.definitions:
-            years, _ = summaries.definition_years(
-                cfg.start_trunc, cfg.end_trunc, definition['years_before'],
-                definition['years_after'])
+            years, _ = definition_years(name, sample, cfg)
             values_per_member += len(years) * len(sample.output_vars)
     # Each release file: its values as float32, and its members' four
     # labels (about 8 bytes for each member), uncompressed
@@ -1370,8 +1425,9 @@ def check_releases(sample, cfg):
 
 def make_releases(sample, cfg, inputs):
     """The releases: for each size asked for, M of the run's members chosen
-    to be representative (see src/method/release.py), rebuilt over every
-    year of every definition given.
+    to be representative (see src/method/release.py), rebuilt in every
+    year of every definition given that the run rebuilds (see
+    definition_years).
 
     sample:
         members.Sample
@@ -1433,10 +1489,9 @@ def make_releases(sample, cfg, inputs):
         for name, definition in WARMING_DEFINITIONS.items():
             if name != 'annual' and name not in cfg.definitions:
                 continue
-            # The years, and each one's window
-            years, windows = summaries.definition_years(
-                cfg.start_trunc, cfg.end_trunc, definition['years_before'],
-                definition['years_after'])
+            # The years rebuilt, its timeseries years and headline years,
+            # and each one's window
+            years, windows = definition_years(name, sample, cfg)
             # The released members' values: (t, variables, M)
             values = released.ensemble_definition(definition['function'],
                                                   windows)
@@ -1462,7 +1517,7 @@ def make_releases(sample, cfg, inputs):
     return releases
 
 
-def release_fidelity(releases, sample, cfg, timeseries):
+def release_fidelity(releases, sample, cfg, headlines):
     """How close each release is to the run's whole ensemble (its parent),
     at the headline years: the GWI_headlines-fidelity CSV of each release.
 
@@ -1472,23 +1527,23 @@ def release_fidelity(releases, sample, cfg, timeseries):
         members.Sample, the parent
     cfg:
         the configuration (see read_argv_config)
-    timeseries:
-        the parent's summary timeseries, by file name (see
-        attributed_percentiles), for its percentiles
+    headlines:
+        the parent's headlines (see attributed_percentiles), for its
+        percentiles
     Returns a dict mapping each size to its table (see
     summaries.fidelity_rows), one block of rows per headline year of each
     definition asked for; empty if there are no headline years.
 
-    For each, the release's percentiles against the parent's (the
-    summary's), and the correlations of the regressed variables and Res
+    For each, the release's percentiles against the parent's (its
+    headline row), and the correlations of the regressed variables and Res
     across the release's members against those across the parent's; the
     same for the release's first 100 and 500 members (FIDELITY_PREFIXES),
     which a user may take alone. The parent's correlations take one more
     rebuild of every member in each headline year, one year at a time.
 
     In plain words, for each definition and each of its headline years:
-    1. the parent's percentiles are read from its summary timeseries (no
-       work: they are the numbers already published);
+    1. the parent's percentiles are read from its headline row (no work:
+       they are the numbers already published);
     2. the parent's correlations need every member's values that year,
        which the run doesn't keep (it keeps only percentiles), so every
        member is rebuilt in that one year (or window), as the summary
@@ -1519,20 +1574,21 @@ def release_fidelity(releases, sample, cfg, timeseries):
         # Only the definitions the run was asked for
         if name not in cfg.definitions:
             continue
-        # The parent's summary timeseries of this definition (a DataFrame,
-        # indexed by year, with a column for each (variable, percentile))
-        summary = timeseries[definition['file_name']]
-        # Its headline years, those its summary has (already noted when the
-        # headlines were written, so not again)
+        # The years it was rebuilt in
+        rebuilt, _ = definition_years(name, sample, cfg)
+        # Its headline years, those with a headline row (those left out
+        # were noted when the headlines were made, so not again)
         years = definition_headline_years(
-            name, cfg.hl_years, cfg.headline_years, summary.index,
+            name, cfg.hl_years, cfg.headline_years, rebuilt,
             note_missing=False)
         for year in years:
-            # 1. The parent's percentiles that year, read from the summary:
-            # (SIGMAS, variables)
+            # 1. The parent's percentiles that year, read from its headline
+            # row (a column for each (variable, percentile)): (SIGMAS,
+            # variables)
+            row = headlines.loc[definition['label'](year)]
             parent_percentiles = np.array(
-                [[summary.loc[year, (var, sigma)]
-                  for var in sample.output_vars] for sigma in SIGMAS])
+                [[row[(var, sigma)] for var in sample.output_vars]
+                 for sigma in SIGMAS])
             # 2. The parent's correlations that year. The years whose
             # warming makes each member's one value for that year: 2025
             # alone for the single-year value, 2016-2025 for AR6's mean,
@@ -1693,8 +1749,8 @@ def write_outputs(cfg, n_members, n_observed_members, attributed, observed,
         attributes = {'title': title, 'quantile_step': cfg.quantile_step,
                       **distributions.run_attributes(cfg, n_members)}
         # Every definition's quantiles in one file, one data variable each,
-        # on the years of them all (NaN where a definition's window doesn't
-        # fit)
+        # on the years of them all (NaN in a year a definition wasn't
+        # rebuilt in, e.g. the CGWL's last 9 years)
         quantiles = xr.Dataset(gwi_quantiles, attrs=attributes)
         distributions.write_netcdf(
             quantiles, f'{folders.gwi}GWI_timeseries-quantiles_'
@@ -1813,7 +1869,7 @@ def main(argv):
     # The releases: a few representative members, rebuilt in full
     releases = make_releases(sample, cfg, inputs) if cfg.release_sizes else {}
     # ... and how close each is to the whole ensemble
-    fidelity = (release_fidelity(releases, sample, cfg, attributed[0])
+    fidelity = (release_fidelity(releases, sample, cfg, attributed[1])
                 if releases else {})
 
     # Stage F: Write

@@ -392,9 +392,9 @@ def headline_var_available(df, period, var, context=''):
     window runs past the data.
 
     Any other non-finite headline means the results do not match the
-    configuration that produced them (eg a truncation range that runs past the
-    end of the observations for that dataset vintage), so it is raised rather
-    than quietly skipped.
+    configuration that produced them (eg a headline year after the end of
+    the observations for that dataset vintage), so it is raised rather than
+    quietly skipped.
 
     Parameters:
     -----------
@@ -440,7 +440,7 @@ def headline_var_available(df, period, var, context=''):
         f"Headline '{var}' is NaN for period '{period}'{context}. Only 'Res' "
         "on a CGWL period may legitimately be missing; this indicates the "
         "results are inconsistent with the configuration that produced them "
-        "(eg a truncation range extending beyond the observations).")
+        "(eg a headline year after the end of the observations).")
 
 
 def priors_available(priors_dfs, scen, ens, reg_vars):

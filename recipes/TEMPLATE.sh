@@ -280,15 +280,19 @@ RECIPE_PICONTROL_DATASET=CMIP6
 # e.g. end_regress-2300 (constant ERF from the end of regression to 2300)
 RECIPE_COMMITTED=n
 
-# Select truncation range
+# Select truncation range: the years the timeseries are written for. It
+# bounds the years reported, not their windows: the years each value is
+# computed from may reach beyond it into any year with forcing (e.g. the
+# CGWL in 2020, the mean of 2011-2029, needs forcing to 2029).
 RECIPE_TRUNCATION=1850-2025
 
 # The warming definitions to give: at least one. Each gets its own summary
 # timeseries CSV (GWI_timeseries-summary-<DEFINITION>), covering
-# every year for which it can be produced from the underlying annual
-# timeseries (the years whose whole window lies within the truncation
-# range), and its values at the headline years go into the headlines CSV
-# (GWI_headlines-summary). The annual timeseries is
+# every year of the truncation range that has a value, and its values at
+# the headline years (inside the truncation range or not) go into the
+# headlines CSV (GWI_headlines-summary). A year has a value when every
+# year of its window has forcing, whether or not those years lie within
+# the truncation range. The annual timeseries is
 # always written, since the plots build on it.
 #   annual  the warming in each year
 #   SR1.5   the value at mid-year of the line fitted through the last 15 years
@@ -356,7 +360,7 @@ RECIPE_RELEASE_MEMBERS=(1000)
 #               use
 RECIPE_RELEASE_METHOD=stratified
 # The release's target, what it is made for: one of the run's variables
-# (e.g. Ant, GHG, Tot), and a year within the truncation range, stated (no
+# (e.g. Ant, GHG, Tot), and a year with forcing, stated (no
 # keyword): its annual value in that year, which a stratified release is
 # stratified on. Both go into the file's name and attributes, so the release
 # says what it was made for. Not used by random.
