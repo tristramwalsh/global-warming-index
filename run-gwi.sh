@@ -122,11 +122,29 @@ for sampling in "${RECIPE_SAMPLING_ITERATIONS[@]}"; do
   fi
 done
 
+# Check the regression end years before anything runs: one year, or several
+# separated by commas (e.g. 2023,2024,2025, or $(seq -s, 2000 2025) for
+# every year from 2000 to 2025). Each is a gwi.py run of its own.
+if ! [[ "${RECIPE_END_REGRESS}" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+  echo "Invalid RECIPE_END_REGRESS: '${RECIPE_END_REGRESS}'. Use a year, or" \
+       "several separated by commas, e.g. 2025, 2023,2024,2025 or" \
+       "\$(seq -s, 2000 2025) (see recipes/TEMPLATE.sh)." >&2
+  exit 1
+fi
+
 # Check the seed before anything runs: empty, or a whole number, from which
 # each iteration's seed is counted (see the iterations loop below)
 if ! [[ "${RECIPE_SEED}" =~ ^[0-9]*$ ]]; then
   echo "Invalid RECIPE_SEED: '${RECIPE_SEED}'. Use a whole number, e.g. 42," \
        "or leave it empty for every run to draw its own seed." >&2
+  exit 1
+fi
+# ... and set, with several end years: only a shared seed makes an
+# iteration's end years draw the same members, so that what changes from
+# one end year to the next is the data, not the sample
+if [[ "${RECIPE_END_REGRESS}" == *,* ]] && [ -z "${RECIPE_SEED}" ]; then
+  echo "RECIPE_END_REGRESS has several end years, so set RECIPE_SEED" \
+       "(e.g. 42): each iteration's end years then draw the same members." >&2
   exit 1
 fi
 
@@ -323,7 +341,8 @@ else
   ITERATION_SEED=""
 fi
 
-for i in ${RECIPE_END_REGRESS}
+# Each regression end year, a run of its own
+for i in ${RECIPE_END_REGRESS//,/ }
 do
 
 echo "Iteration ${count}: sampling ${j}, seed ${ITERATION_SEED:-drawn by gwi.py}, regressed years ${RECIPE_START_REGRESS}-${i}"

@@ -160,7 +160,9 @@ The following settings control the analysis. Every recipe sets each of them, nam
 - Full-information GWI: For a single end year: just specify one value
     - e.g. `2023` creates a single job with regression from 1850-2023
 - Historical-only GWI: To generate GWI so that the GWI in year Y is based only on information up to and including year Y, you need to repeatedly re-run the GWI analysis with the regression constraint ending in every year of the historical-only timeseries.
-    - e.g. `seq 1950 2024` creates separate jobs for each year from 1950-2024, each only incorporating years from START_REGRESS to END_REGRESS in the constraining.
+    - e.g. `$(seq -s, 1950 2024)` (which gives `1950,1951,...,2024`) creates separate jobs for each year from 1950-2024, each only incorporating years from START_REGRESS to END_REGRESS in the constraining.
+    - e.g. `2023,2024,2025` for just those three end years.
+    - With several end years, `SEED` must be set, so that every end year draws the same members: the change from one end year to the next is then the data's alone, with no sampling noise.
 
 
 **`SAMPLING_ITERATIONS`**: How to sample the ensemble, one entry per iteration
@@ -179,7 +181,7 @@ The following settings control the analysis. Every recipe sets each of them, nam
 **`SEED`**: A seed for the random sampling of ensemble members, for exactly reproducible runs
 - Leave empty (the usual setting) for every run to draw its own seed, and so sample afresh: repeat iterations differ, and averaging them reduces the sampling noise. The seed drawn is logged, and named in the results files, so any run can be reproduced.
 - Set to a whole number (e.g. `42`) to draw exactly the same samples each time: runs of the same configuration on the same inputs then give identical results. This is useful for checking that a code change leaves the results unchanged.
-- With a seed set, each iteration in `SAMPLING_ITERATIONS` uses the seed plus its number less one (`SEED=42` gives seeds 42, 43, 44, ... to iterations 1, 2, 3, ...), so repeat iterations draw different members, and any one of them can be re-run on its own from the `gwi.py` command in its log. The end years of one iteration share its seed, so they draw the same members. Consecutive seeds give independent draws: numpy hashes each seed into its own stream of random numbers.
+- With a seed set, each iteration in `SAMPLING_ITERATIONS` uses the seed plus its number less one (`SEED=42` gives seeds 42, 43, 44, ... to iterations 1, 2, 3, ...), so repeat iterations draw different members, and any one of them can be re-run on its own from the `gwi.py` command in its log. The end years of one iteration share its seed, so they draw the same members (which is why several end years need a seed). Consecutive seeds give independent draws: numpy hashes each seed into its own stream of random numbers.
 
 
 **`PREINDUSTRIAL_ERA`**: Pre-industrial baseline period
@@ -315,7 +317,7 @@ The following settings control the analysis. Every recipe sets each of them, nam
 
 The `run-gwi.sh` script:
 1. Checks the recipe against `recipes/TEMPLATE.sh`, then reads it
-2. Loops over `END_REGRESS` values (regression end years) and `SAMPLING_ITERATIONS` (the sampling of each iteration)
+2. Loops over `SAMPLING_ITERATIONS` (the sampling of each iteration) and, within each, the `END_REGRESS` values (regression end years)
 3. For each combination, calls `gwi.py` with the specified CLI arguments (once per selected member, one after another, when `ERF_MEMBERS` or `GMT_MEMBERS` list members; the list of runs is built in `src/infrastructure/prepare_ensemble_selections.sh`):
     - in slurm mode, from a SLURM job named after the run's configuration, which it submits; each job's log goes to `logs/slurm/<tag>/`
     - in direct mode, immediately in the current shell; each combination's log goes to `logs/direct/<tag>/`
@@ -400,7 +402,7 @@ For iterations generated with `SAMPLING_ITERATIONS`, the script:
 3. Saves combined results to `results/<tag>/aggregated/`
 
 ###### 2.4.3.2 Historical-Only Timeseries
-For iterations generated in order to provide different regression end years (e.g., `END_REGRESS=$(seq 1950 2024)`):
+For runs with several regression end years (e.g., `END_REGRESS=$(seq -s, 1950 2024)`):
 1. For each regression end year (e.g., 1950, 1951, ..., 2024), a separate GWI calculation is performed
 2. `calculate_historical_only()` (in `src/postprocessing/historical_only.py`) extracts values for each year from the appropriate regression period
     1. When `headline` datasets are available, this pulls from the **`headlines`** dataframes at the appropriate string index

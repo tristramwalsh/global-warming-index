@@ -44,6 +44,12 @@
 #
 # So (latin-1e6 latin-1e6) with end years 2024 and 2025 is four jobs, and
 # a release list of (100 1000) adds no jobs, only two releases to each.
+#
+# Years are written one of two ways. A dash joins the two ends of one
+# period, both included (e.g. RECIPE_TRUNCATION=1850-2025). Commas separate
+# years that are each taken on their own (e.g. RECIPE_END_REGRESS and
+# RECIPE_HEADLINE_YEARS: 2023,2024,2025); for every year of a span, write
+# $(seq -s, 2000 2025), which gives 2000,2001,...,2025.
 
 ###############################################################################
 ## Output #####################################################################
@@ -80,11 +86,13 @@ RECIPE_OUTPUT_TAG=quick-test
 # Select the date to start the regression range from
 RECIPE_START_REGRESS=1850
 
-# Select the date to end the regression range at. Create a sequential range
-# for the range of regressed years.
+# Select the year(s) to end the regression range at: one year, or several
+# separated by commas, each a run of its own. Several need RECIPE_SEED set,
+# so that every end year draws the same members.
 # e.g. RECIPE_END_REGRESS=2025                  (a single end year: the
 #                                                full-information GWI)
-# e.g. RECIPE_END_REGRESS=$(seq 2000 2025)      (every end year from 2000 to
+# e.g. RECIPE_END_REGRESS=2023,2024,2025        (just those three)
+# e.g. RECIPE_END_REGRESS=$(seq -s, 2000 2025)  (every end year from 2000 to
 #                                                2025, inclusive: for the
 #                                                historical-only GWI)
 RECIPE_END_REGRESS=2025
@@ -127,7 +135,8 @@ RECIPE_SAMPLING_ITERATIONS=(latin-1e4)
 # With a seed set, each iteration in RECIPE_SAMPLING_ITERATIONS uses the
 # seed plus its number less one (42, 43, 44, ... for RECIPE_SEED=42), so
 # repeat iterations draw different members; the end years of one iteration
-# share its seed, and so its members.
+# share its seed, and so its members (which is why several end years need
+# a seed).
 # e.g. RECIPE_SEED=     (unseeded; the usual setting)
 # e.g. RECIPE_SEED=42
 RECIPE_SEED=
@@ -299,7 +308,7 @@ RECIPE_DEFINITIONS='annual,SR1.5,AR6,CGWL,rates'
 # e.g. '2024' for a single year
 # e.g. '2023,2024,2025' for multiple separate years.
 # e.g. 'end_regress,2050,2100,2300' to combine end_regress and manual years
-# e.g. $(seq -s, 1950 2025) will create a comma-separated list of years
+# e.g. $(seq -s, 1950 2025) for every year from 1950 to 2025
 RECIPE_HEADLINE_YEARS='end_regress'
 
 # The quantiles: every definition's timeseries as percentiles every this
