@@ -305,6 +305,9 @@ RECIPE_DEFINITIONS='annual,SR1.5,AR6,CGWL,rates'
 # e.g. 'IGCC' for the end of the regressed range, plus each definition's
 #      year assessed in the IPCC reports (2017 for annual and SR1.5,
 #      2010-2019 for AR6 and rates), repeated to validate against them
+# e.g. 'historical_delta' for the end of the regressed range and the year
+#      before it: what a historical-only series needs from each end year's
+#      run, for its value and its change since the year before
 # e.g. '2024' for a single year
 # e.g. '2023,2024,2025' for multiple separate years.
 # e.g. 'end_regress,2050,2100,2300' to combine end_regress and manual years

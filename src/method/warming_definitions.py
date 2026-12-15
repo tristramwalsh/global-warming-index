@@ -165,47 +165,6 @@ def check_steps(all_reg_ranges):
     return out_dict
 
 
-def check_headlines(hy, end_regress, end_trunc):
-    """Check that the headline years are in the correct format."""
-
-    hy = hy.replace('end_regress', str(end_regress))
-    hy = hy.replace('end_trunc', str(end_trunc))
-    if hy in ['IGCC', 'end_regress', 'end_trunc']:
-        return hy
-    elif hy.isnumeric():
-        return hy
-    elif all([y.isnumeric() for y in hy.split(',')]):
-        return hy
-    else:
-        raise ValueError('Invalid headline year format.')
-
-
-def generate_headline_years(headline_years, end_regress, end_trunc):
-    """Generate the headline years for the analysis."""
-
-    headline_years = headline_years.replace('end_regress', str(end_regress))
-    headline_years = headline_years.replace('end_trunc', str(end_trunc))
-
-    if headline_years == 'end_regress':
-        hl_years = [end_regress]
-    elif headline_years == 'end_trunc':
-        hl_years = [end_trunc]
-
-    elif headline_years == 'IGCC':
-        hl_years = [end_regress]
-
-    elif headline_years.isnumeric():
-        hl_years = [int(headline_years)]
-
-    elif all([y.isnumeric() for y in headline_years.split(',')]):
-        hl_years = [int(y) for y in headline_years.split(',')]
-    else:
-        raise ValueError(
-            f'Invalid headline year format: {headline_years!r}.')
-
-    return hl_years
-
-
 def contiguous_slice(mask):
     """Convert a boolean mask with no gaps in it into an equivalent slice.
 

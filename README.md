@@ -277,9 +277,10 @@ The following settings control the analysis. Every recipe sets each of them, nam
 
 
 **`HEADLINE_YEARS`**: Which years to calculate headlines for
-- `'end_regress'` = use the end of regression range (recommended for historical-only)
+- `'end_regress'` = use the end of regression range
 - `'end_trunc'` = use the end of truncation range
 - `'IGCC'` = the end of the regression range, plus each definition's year assessed in the IPCC reports, repeated to validate against them and to show how the assessment has changed since: 2017 for the annual and SR1.5 definitions (assessed in SR1.5), and 2010-2019 for the AR6 mean and rate (assessed in AR6)
+- `'historical_delta'` = the end of the regression range and the year before it: what the historical-only timeseries needs from each end year's run, for its value and its change since the year before (for historical-only runs, with several `END_REGRESS` years)
 - `'2024'` = specific single year
 - `'2023,2024,2025'` = multiple specific years
 - `'end_regress,2050,2100,2300'` to combine end_regress and manual years

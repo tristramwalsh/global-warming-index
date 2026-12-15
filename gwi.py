@@ -492,6 +492,40 @@ def parse_release_target(text):
     return variable, int(year)
 
 
+def parse_headline_years(text, end_regress, end_trunc):
+    """The headline years from --headline-years: the years whose values go
+    into the headlines CSV.
+
+    text:
+        the option's value: years separated by commas, any of which may be
+        end_regress or end_trunc (e.g. 2024, or 2022,2023,end_regress); IGCC
+        for the end year, to which each definition's IPCC years are added
+        (see definition_headline_years); or historical_delta for the end
+        year and the year before, what a historical-only series needs from
+        each end year's run, for its value and its change since the year
+        before
+    end_regress, end_trunc:
+        the run's last regressed year and last output year
+    Returns the years, a list of ints: e.g. [2024, 2025] for
+    historical_delta in a run ending in 2025.
+    """
+    # The end year and the year before
+    if text == 'historical_delta':
+        return [end_regress - 1, end_regress]
+    # The end year (the IPCC years are added for each definition)
+    if text == 'IGCC':
+        return [end_regress]
+    # Years separated by commas, with end_regress and end_trunc as years
+    years = text.replace('end_regress', str(end_regress))
+    years = years.replace('end_trunc', str(end_trunc)).split(',')
+    if not all(year.isdigit() for year in years):
+        raise ValueError(
+            f'Invalid --headline-years {text!r}: use years separated by '
+            'commas (which may include end_regress or end_trunc), or one of '
+            'IGCC or historical_delta.')
+    return [int(year) for year in years]
+
+
 def read_argv_config(argv):
     """Read the run's configuration from the command line.
 
@@ -511,8 +545,9 @@ def read_argv_config(argv):
         sampling_design, ensemble_size (None for the all design), seed
         (drawn here if none was given), seed_given
     - outputs:
-        definitions, headline_years, include_sub_vars, output_tag,
-        quantile_step (as given), quantile_levels (None for no quantiles)
+        definitions, headline_years (as given), hl_years (as years),
+        include_sub_vars, output_tag, quantile_step (as given),
+        quantile_levels (None for no quantiles)
     - releases:
         release_sizes (empty for none), release_method,
         release_target_variable and release_target_year (None if not
@@ -707,14 +742,15 @@ def read_argv_config(argv):
             'stratify on, e.g. --release-target=Ant:2025 (in a recipe, '
             'RECIPE_RELEASE_TARGET_VARIABLE and RECIPE_RELEASE_TARGET_YEAR).')
 
-    # The headline years (e.g. '2024', '2022,2023,2024', 'end_regress',
-    # 'IGCC')
+    # The headline years as given (e.g. '2024', '2022,2023,2024',
+    # 'end_regress', 'IGCC', 'historical_delta')
     if '--headline-years' in argv_dict:
-        headline_years = argv_dict['--headline-years']
+        cfg.headline_years = argv_dict['--headline-years']
     else:
-        headline_years = input('Years for headlines: ')
-    cfg.headline_years = warming_definitions.check_headlines(
-        headline_years, cfg.end_regress, cfg.end_trunc)
+        cfg.headline_years = input('Years for headlines: ')
+    # ... as years, e.g. [2024, 2025]
+    cfg.hl_years = parse_headline_years(cfg.headline_years, cfg.end_regress,
+                                        cfg.end_trunc)
 
     # The regressed variables, sorted
     cfg.regress_vars = sorted(
@@ -1046,7 +1082,7 @@ def definition_headline_years(name, hl_years, headline_years,
     name:
         the definition, a key of WARMING_DEFINITIONS
     hl_years:
-        the headline years (see warming_definitions.generate_headline_years)
+        the headline years (see parse_headline_years)
     headline_years:
         the --headline-years setting: 'IGCC' adds the definition's IPCC
         years
@@ -1140,9 +1176,6 @@ def attributed_percentiles(sample, cfg):
         levels_taken = SIGMAS
     else:
         levels_taken = np.union1d(SIGMAS, cfg.quantile_levels)
-    # The headline years
-    hl_years = warming_definitions.generate_headline_years(
-        cfg.headline_years, cfg.end_regress, cfg.end_trunc)
     run_log.log_section(f'Definitions ({cfg.headline_years})')
     timeseries, rows, quantiles = {}, [], {}
     for name, definition in WARMING_DEFINITIONS.items():
@@ -1188,7 +1221,8 @@ def attributed_percentiles(sample, cfg):
         # The summary's rows at the headline years, if asked for
         if name in cfg.definitions:
             rows.append(get_headline_results_rows(
-                name, timeseries[file_name], hl_years, cfg.headline_years))
+                name, timeseries[file_name], cfg.hl_years,
+                cfg.headline_years))
 
     # The headlines: every definition's rows in one table (None if none)
     rows = [r for r in rows if r is not None]
@@ -1217,9 +1251,6 @@ def observed_percentiles(gmt, cfg):
             regressed variables, so each must write the same contents), or
             None if empty
     """
-    # The headline years
-    hl_years = warming_definitions.generate_headline_years(
-        cfg.headline_years, cfg.end_regress, cfg.end_trunc)
     run_log.log_section(
         f'Definitions for observations ({cfg.headline_years})')
     timeseries, rows = {}, []
@@ -1233,7 +1264,7 @@ def observed_percentiles(gmt, cfg):
             timeseries[definition['file_name']] = observed
         # Its rows at the headline years
         rows.append(get_headline_results_rows(
-            name, observed, hl_years, cfg.headline_years))
+            name, observed, cfg.hl_years, cfg.headline_years))
         print(f'Calculating the {name} timeseries (Obs) ... done')
     rows = [r for r in rows if r is not None]
     return timeseries, (pd.concat(rows, axis=0) if rows else None)
@@ -1472,9 +1503,6 @@ def release_fidelity(releases, sample, cfg, timeseries):
     """
     run_log.log_section('Release fidelity')
     time_start = dt.datetime.now()
-    # The headline years, as for the headlines CSV
-    hl_years = warming_definitions.generate_headline_years(
-        cfg.headline_years, cfg.end_regress, cfg.end_trunc)
     # The variables whose correlations are compared: the regressed ones,
     # whose split the regression decides, and the residual (what is left
     # of the observations); the sums of them (Tot, Ant) are left out,
@@ -1496,8 +1524,9 @@ def release_fidelity(releases, sample, cfg, timeseries):
         summary = timeseries[definition['file_name']]
         # Its headline years, those its summary has (already noted when the
         # headlines were written, so not again)
-        years = definition_headline_years(name, hl_years, cfg.headline_years,
-                                          summary.index, note_missing=False)
+        years = definition_headline_years(
+            name, cfg.hl_years, cfg.headline_years, summary.index,
+            note_missing=False)
         for year in years:
             # 1. The parent's percentiles that year, read from the summary:
             # (SIGMAS, variables)
